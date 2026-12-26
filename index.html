@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Clayground Brawl · 黏土大乱斗</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #d8cdb8; overflow: hidden; }
+  #boot {
+    position: fixed; inset: 0; z-index: 9999;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px;
+    background: radial-gradient(circle at 50% 38%, #f6ecd5, #d8cdb8 70%);
+    font: 700 22px/1.4 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    color: #3b3222; transition: opacity .45s ease;
+  }
+  #boot.hide { opacity: 0; pointer-events: none; }
+  #boot .sp {
+    width: 46px; height: 46px; border-radius: 50%;
+    border: 6px solid rgba(59, 50, 34, .16); border-top-color: #d96b52;
+    animation: spin 0.9s linear infinite;
+  }
+  #boot .sub { font: 500 14px/1.4 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif; opacity: .65; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "crayon/engine": "./vendor/engine/e1/core.js",
+    "crayon/engine/addons/": "./vendor/engine/e1/addons/",
+    "three": "./vendor/engine/e1/core.js",
+    "three/addons/": "./vendor/engine/e1/addons/",
+    "playlabs-boot": "./game/playlabs-boot.js"
+  }
+}
+</script>
+</head>
+<body>
+<div id="boot">
+  <div class="sp"></div>
+  <div>黏土大乱斗 · 正在铺设幼儿园…</div>
+  <div class="sub">首次加载需要生成场景，请稍等几秒</div>
+</div>
+<script>
+  (function () {
+    window.__MAIN_WORLD_TOKEN = 'mw1';
+    // URL 带 ?test=1 时，允许在后台标签页里跑自动化测试（不因页面不可见而暂停）
+    if (/[?&]test=1/.test(location.search)) window.__NO_VIS_PAUSE = true;
+    var timer = setInterval(function () {
+      if (window.__START) {
+        clearInterval(timer);
+        var b = document.getElementById('boot');
+        if (b) { b.classList.add('hide'); setTimeout(function () { b.remove(); }, 500); }
+      }
+    }, 120);
+    window.addEventListener('error', function (e) {
+      var b = document.getElementById('boot');
+      if (b && !window.__START) {
+        var msg = document.createElement('div');
+        msg.style.cssText = 'color:#9b2d1c;font-size:15px;max-width:80vw;text-align:center';
+        msg.textContent = '加载出错：' + (e.message || (e.error && e.error.message) || '未知错误');
+        b.appendChild(msg);
+      }
+    });
+  })();
+</script>
+<script type="module" src="./game/game.js"></script>
+</body>
+</html>

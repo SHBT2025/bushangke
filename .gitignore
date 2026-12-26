@@ -1,0 +1,5 @@
+# 打包下载用的 zip 不入库（源码全在仓库里，Pages 直接部署源码）
+*.zip
+# 系统/编辑器杂项
+.DS_Store
+Thumbs.db
