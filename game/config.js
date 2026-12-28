@@ -90,8 +90,11 @@ export const CONFIG = {
     chairThrowDamage: 15,
     headbuttDamage: 13,
     hazardDamage: 20,
-    meleeRange: 2.15,
-    chairRange: 2.75,
+    meleeRange: 2.15,        // 拳头基准攻击距离（×1）
+    rockRange: 2.795,        // 石头近战挥击：拳头 ×1.3
+    chairRange: 4.3,         // 椅子抡击：拳头 ×2
+    plantRange: 5.375,       // 盆栽 / 仙人掌抡砸：拳头 ×2.5
+    kidSwingRange: 6.45,     // 举着小朋友当长武器抡：拳头 ×3
     headbuttRange: 2.55,
     headbuttLungeSpeed: 11.2,
     headbuttDuration: 0.36,
@@ -102,8 +105,16 @@ export const CONFIG = {
     chairMaxUses: 6,
     hitstopShort: 0.045,
     hitstopBig: 0.085,
+    attackDuration: 0.4,          // 空手小拳拳出拳动作时长（更明显）
     attackCooldown: 0.46,
-    chairCooldown: 0.62,
+    rockSwingDuration: 0.36,
+    rockCooldown: 0.50,
+    chairSwingDuration: 0.46,
+    chairCooldown: 0.66,
+    plantSwingDuration: 0.52,
+    plantCooldown: 0.74,
+    kidSwingDuration: 0.60,
+    kidSwingCooldown: 0.82,
     headbuttCooldown: 0.78,
     throwCooldown: 0.52,
     ringDamagePerSec: 6.5,
@@ -112,13 +123,20 @@ export const CONFIG = {
     slideCannonDamage: 11,   // 滑梯变球炮弹撞人：和石头扔过去一样（rockDamage）
     rotaryFlingDamage: 4,    // 飞碟转椅把人甩飞：一点点伤害
     rotaryBumpDamage: 3,     // 走路撞上高速旋转的转椅：一点点伤害
+    rotaryFastSpin: 2.8,     // 转速超过这个值才算“很快”，才会弹飞/甩飞伤人；慢转完全无攻击性
+    rotarySpinStep: 2.0,     // 外围每按一次右键增加的角速度（按得越快转得越快）
     grabKidRange: 2.0,       // 右键抓小朋友的距离（需双手完好）
     kidCarrySpeedMult: 0.8,  // 抱着小朋友时跑得慢一点
-    kidThrowSpeed: 13.0,     // 把小朋友扔出去的速度
-    kidEscapeFull: 1.0,      // 双手完好的抓人者：被抓者连按最快 1 秒挣脱
-    kidEscapeOneArm: 3.0,    // 抓人者只剩 1 只手：3 秒
+    kidThrowSpeed: 13.5,     // 把小朋友扔出去的速度
+    kidThrowLift: 2.0,       // 扔出时的上抛速度（低平抛物线，横着直直飞出去）
+    kidThrowGravity: 8.0,    // 被扔出的小朋友受到的较慢重力（直飞更远）
+    kidEscapeFull: 1.0,      // 被抓的小朋友双手完好：连按最快 1 秒挣脱
+    kidEscapeOneArm: 3.0,    // 被抓的小朋友只剩 1 只手：需要连按 3 秒
     kidEscapePress: 0.1,     // 每按一次算 0.1 秒（连按最快约 10 次/秒）
-    kidEscapeMinGap: 0.085,  // 两次有效按键最小间隔
+    kidEscapeMinGap: 0.085,  // 两次有效按键最小间隔（被抓小朋友自己没手了则无法挣脱）
+    teacherPunishHits: 5,    // 老师把小朋友抓进教室后连打 5 下
+    teacherPunishMult: 1.25, // 每下伤害 = 普通拳头 ×1.25，5 下合计 6.25 倍拳伤（确保“至少 5 倍”）
+    teacherPunishInterval: 0.16,
     bellTeacherCount: 5,     // 连续敲铃 5 下 → 胖老师冲进操场
     bellTeacherWindow: 7.0,  // 连续敲铃的时间窗口（秒）
   },

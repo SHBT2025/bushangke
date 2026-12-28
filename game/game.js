@@ -129,6 +129,52 @@ const ctx = {
   },
 };
 
+// ---- 桌面端鼠标指针锁定：进游戏默认把鼠标锁在画面里控制方向，按 ESC 才放出来 ----
+let lastPointerHintAt = 0;
+function isTouchUiActive() {
+  return !!(ctx.touchUI && typeof ctx.touchUI.usingTouch === 'function' && ctx.touchUI.usingTouch());
+}
+function isGodViewActive() {
+  return !!(ctx.net && typeof ctx.net.isGodView === 'function' && ctx.net.isGodView());
+}
+function showPointerLockHint() {
+  if (isTouchUiActive() || isGodViewActive()) return;
+  if (ctx.state.phase !== 'playing') return;
+  const now = performance.now();
+  if (now - lastPointerHintAt < 2500) return;
+  lastPointerHintAt = now;
+  if (ctx.hud) ctx.hud.showToast(t('toast.mouseFree'), 2.2);
+}
+function requestGamePointerLock() {
+  if (typeof document === 'undefined' || !renderer || !renderer.domElement) return false;
+  if (isTouchUiActive() || isGodViewActive()) return false;
+  if (ctx.state.phase !== 'playing' && ctx.state.phase !== 'paused') return false;
+  const el = renderer.domElement;
+  if (document.pointerLockElement === el) return true;
+  if (typeof el.requestPointerLock !== 'function') return false;
+  try {
+    const p = el.requestPointerLock();
+    if (p && typeof p.catch === 'function') p.catch(() => { showPointerLockHint(); });
+    return true;
+  } catch (_) {
+    showPointerLockHint();
+    return false;
+  }
+}
+ctx.requestGamePointerLock = requestGamePointerLock;
+ctx.lockPointer = requestGamePointerLock;
+
+document.addEventListener('pointerlockchange', () => {
+  if (document.pointerLockElement === renderer.domElement) return;
+  // 鼠标从锁定状态被释放（例如按了 ESC）：给个提示，点一下画面就能重新锁定
+  if (ctx.state.phase === 'playing' && !isTouchUiActive() && !isGodViewActive()) {
+    showPointerLockHint();
+  }
+});
+document.addEventListener('pointerlockerror', () => {
+  showPointerLockHint();
+});
+
 // Boot systems in dependency order
 ctx.audio = createAudio(ctx);
 ctx.look = setupLook(ctx);
@@ -160,6 +206,8 @@ function start() {
   if (ctx.teacher) ctx.teacher.reset();
   ctx.match.startRun();
   if (ctx.net && ctx.net.afterSingleStart) ctx.net.afterSingleStart();
+  // 默认一进游戏就把鼠标锁进画面里控制方向（触屏 / 上帝视角自动跳过）
+  requestGamePointerLock();
 }
 ctx.start = start;
 ctx.toTitle = function toTitle() {
@@ -198,8 +246,17 @@ window.addEventListener('keydown', (e) => {
     }
   }
   if (e.code === 'Escape' || e.code === 'KeyP') {
+    if (e.code === 'Escape') {
+      // ESC：把鼠标从游戏里放出来（浏览器也会自动退出指针锁定，这里主动同步一次）
+      if (document.pointerLockElement === renderer.domElement) {
+        try { document.exitPointerLock(); } catch (_) {}
+      }
+    }
     if (ctx.state.phase === 'playing') ctx.match.pause();
-    else if (ctx.state.phase === 'paused') ctx.match.resume();
+    else if (ctx.state.phase === 'paused') {
+      ctx.match.resume();
+      requestGamePointerLock(); // 再按一次 ESC / P 继续游戏时重新锁住鼠标
+    }
     return;
   }
 
@@ -255,12 +312,10 @@ renderer.domElement.addEventListener('mousedown', (e) => {
     return;
   }
   if (ctx.state.phase !== 'playing') return;
+  // 桌面端：游戏进行中只要在画面上点击，就把鼠标重新锁进游戏里（上帝视角 / 触屏除外）
+  requestGamePointerLock();
   if (e.button === 0) {
     actionEdges.add('attack');
-    // Request pointer lock gently on desktop click for smooth aim, without requiring it
-    if (!CONFIG.touch && renderer.domElement.requestPointerLock && document.pointerLockElement !== renderer.domElement) {
-      try { renderer.domElement.requestPointerLock(); } catch (_) {}
-    }
   } else if (e.button === 2) {
     // 右键：按一下 = 抓取 / 投掷 / 抓器械；按住 = 抓住秋千加力、在飞碟转椅上死死抓住扶手
     input.held.grab = true;
@@ -347,6 +402,23 @@ if (TEST_MODE) {
     if (d.cmd === 'finishMP' && ctx.net && ctx.net.hostFinishMatch) ctx.net.hostFinishMatch();
     if (d.cmd === 'grabKidTest' && ctx.fighters && ctx.fighters._testGrabNearest) ctx.fighters._testGrabNearest();
     if (d.cmd === 'rotaryKick' && ctx.rotary && ctx.fighters) ctx.rotary.tryKick(ctx.fighters.getPlayer());
+    if (d.cmd === 'rotarySet' && ctx.rotary && typeof ctx.rotary.setOmega === 'function') ctx.rotary.setOmega(d.v);
+    if (d.cmd === 'placeRival' && ctx.fighters && ctx.fighters._testPlaceRival) ctx.fighters._testPlaceRival(d.dist, d.side || 0);
+    if (d.cmd === 'freezeAI' && ctx.fighters && ctx.fighters._testFreezeAI) ctx.fighters._testFreezeAI(d.on !== false);
+    if (d.cmd === 'freezeFrame') { ctx.state.phase = 'paused'; needsPausedRender = true; }
+    if (d.cmd === 'resumeFrame') { if (ctx.state.phase === 'paused') { ctx.state.phase = 'playing'; lastTime = performance.now(); } }
+    if (d.cmd === 'tpPickup' && ctx.fighters && ctx.world) {
+      const me = ctx.fighters.getPlayer();
+      const list = (ctx.world.getManifest().pickups || []);
+      const p = list.find((x) => x.state === 'ground' && x.kind === d.kind && (!d.pick || d.pick === x.id));
+      if (me && p) {
+        me.root.position.x = p.root.position.x;
+        me.root.position.y = p.root.position.y;
+        me.root.position.z = p.root.position.z + 0.2;
+        me.vx = me.vz = 0;
+        me.facing = 0; // 面向院子空地（+Z），方便放置测试对手
+      }
+    }
     if (d.cmd === 'tpSlideApproach' && ctx.fighters && ctx.world) {
       const me = ctx.fighters.getPlayer();
       const slides = ctx.world.getManifest().slides || [];

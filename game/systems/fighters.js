@@ -4,7 +4,7 @@ import { floorTopAt, keepOnFloor } from '../lib/platform/world.js';
 import { addMover, removeMover, collide } from '../lib/platform/collide.js';
 import { makeClayKidPlayer } from '../assets/clay-kid-player.js';
 import { makeClayKidRival } from '../assets/clay-kid-rival.js';
-import { createDebrisManager, createPoseRig, updatePose, ROLL_TUNING } from './poses.js';
+import { createDebrisManager, createPoseRig, updatePose, ROLL_TUNING, swingCurve } from './poses.js';
 import { t } from '../i18n.js';
 
 const RIVAL_CLAY_HEX = {
@@ -28,8 +28,22 @@ export function createFighters(ctx) {
   const VOICE_TIERS = ['light', 'yelp', 'scream', 'cry'];
   const ACT_CODES = { none: 0, attack: 1, headbutt: 2, throw: 3, hit: 4, dodge: 5, slideball: 6 };
   const ACT_NAMES = ['none', 'attack', 'headbutt', 'throw', 'hit', 'dodge', 'slideball'];
-  // 手里拿着的近战道具（椅子 / 盆栽 / 仙人掌）
-  const isSwingProp = (p) => !!p && (p.kind === 'chair' || p.kind === 'pot' || p.kind === 'cactus');
+  // 手里拿着的近战道具（石头 / 椅子 / 盆栽 / 仙人掌）以及举起当武器的小朋友
+  const isSwingProp = (p) => !!p && (p.kind === 'rock' || p.kind === 'chair' || p.kind === 'pot' || p.kind === 'cactus');
+  const isHeavySwingProp = (p) => !!p && (p.kind === 'chair' || p.kind === 'pot' || p.kind === 'cactus');
+  // 攻击距离统一以拳头为基准：拳头 ×1、石头 ×1.3、椅子 ×2、盆栽/仙人掌 ×2.5、小朋友 ×3
+  function attackReachOf(fighter) {
+    const C = config.combat;
+    if (!fighter) return C.meleeRange;
+    if (fighter.carryingKid) return C.kidSwingRange ?? C.meleeRange * 3;
+    const p = fighter.heldPickup;
+    if (p) {
+      if (p.kind === 'rock') return C.rockRange ?? C.meleeRange * 1.3;
+      if (p.kind === 'chair') return C.chairRange ?? C.meleeRange * 2;
+      if (p.kind === 'pot' || p.kind === 'cactus') return C.plantRange ?? C.meleeRange * 2.5;
+    }
+    return C.meleeRange;
+  }
   const HELD_CODE = { rock: 1, chair: 2, pot: 3, cactus: 4 };
   const HELD_KIND = ['', 'rock', 'chair', 'pot', 'cactus'];
   let camYaw = 0; // 0 => camera behind south looking north (-Z toward bell podium!)
@@ -435,14 +449,16 @@ export function createFighters(ctx) {
   }
 
   function triggerAttack(fighter) {
-    if (!fighter.alive || fighter.onSlide || fighter.carriedBy || fighter.carryingKid) return false;
+    if (!fighter.alive || fighter.onSlide || fighter.carriedBy) return false;
+    if (fighter.carryingKid && fighter.rig.armsLeft < 2) return false;
     if (fighter.action !== 'none' || fighter.attackCd > 0) return false;
+    const C = config.combat;
 
     // 100% armless fallback -> Headbutt lunge!
     if (fighter.rig.armsLeft === 0) {
-      startAction(fighter, 'headbutt', config.combat.headbuttDuration);
-      fighter.attackCd = config.combat.headbuttCooldown;
-      const spd = config.combat.headbuttLungeSpeed * (fighter.rig.legsLeft === 1 ? 0.72 : 1.0);
+      startAction(fighter, 'headbutt', C.headbuttDuration);
+      fighter.attackCd = C.headbuttCooldown;
+      const spd = C.headbuttLungeSpeed * (fighter.rig.legsLeft === 1 ? 0.72 : 1.0);
       fighter.vx = Math.sin(fighter.facing) * spd;
       fighter.vz = Math.cos(fighter.facing) * spd;
       if (ctx.audio) ctx.audio.play('dodge', { pos: fighter.root.position, vol: 0.7 });
@@ -451,9 +467,30 @@ export function createFighters(ctx) {
       return true;
     }
 
-    const isChair = isSwingProp(fighter.heldPickup);
-    startAction(fighter, 'attack', isChair ? 0.44 : 0.34);
-    fighter.attackCd = isChair ? config.combat.chairCooldown : config.combat.attackCooldown;
+    // 举着小朋友当长武器抡：对得起“3 倍拳头距离”的大横扫
+    if (fighter.carryingKid) {
+      startAction(fighter, 'attack', C.kidSwingDuration ?? 0.6);
+      fighter.attackCd = C.kidSwingCooldown ?? 0.82;
+      if (ctx.audio) ctx.audio.play('throw', { pos: fighter.root.position, vol: 0.6 });
+      if (fighter.isPlayer && ctx.hud) ctx.hud.completeHint('attack');
+      return true;
+    }
+
+    const heldKind = fighter.heldPickup ? fighter.heldPickup.kind : null;
+    let dur = C.attackDuration ?? 0.4;
+    let cd = C.attackCooldown;
+    if (heldKind === 'rock') {
+      dur = C.rockSwingDuration ?? 0.36;
+      cd = C.rockCooldown ?? 0.5;
+    } else if (heldKind === 'chair') {
+      dur = C.chairSwingDuration ?? 0.46;
+      cd = C.chairCooldown ?? 0.66;
+    } else if (heldKind === 'pot' || heldKind === 'cactus') {
+      dur = C.plantSwingDuration ?? 0.52;
+      cd = C.plantCooldown ?? 0.74;
+    }
+    startAction(fighter, 'attack', dur);
+    fighter.attackCd = cd;
     if (ctx.audio) ctx.audio.play('throw', { pos: fighter.root.position, vol: 0.55 });
     if (fighter.isPlayer && ctx.hud) ctx.hud.completeHint('attack');
     return true;
@@ -599,15 +636,17 @@ export function createFighters(ctx) {
     kid.thrownAir = true;
     kid.thrownHitCd = 0;
     kid.thrownHitSet = new Set();
-    kid.vx = dx * config.combat.kidThrowSpeed;
-    kid.vz = dz * config.combat.kidThrowSpeed;
-    kid.vy = 4.5;
+    const C = config.combat;
+    kid.vx = dx * (C.kidThrowSpeed ?? 13.5);
+    kid.vz = dz * (C.kidThrowSpeed ?? 13.5);
+    kid.vy = C.kidThrowLift ?? 2.0;
     kid.airborne = true;
     kid.action = 'none';
     kid.actionTime = 0;
     kid.actionDuration = 0;
     kid.slideCannonT = 0;
-    kid.root.position.set(f.root.position.x + dx * 0.7, f.root.position.y + 1.5, f.root.position.z + dz * 0.7);
+    // 从胸口高度横着飞出去（飞行中身体会放平，像一颗人形炮弹）
+    kid.root.position.set(f.root.position.x + dx * 0.85, f.root.position.y + 0.95, f.root.position.z + dz * 0.85);
     if (ctx.audio) ctx.audio.play('throw', { pos: kid.root.position, vol: 0.9 });
     if (ctx.effects) ctx.effects.puffDust(f.root.position, 0.9, 2);
     return true;
@@ -620,13 +659,17 @@ export function createFighters(ctx) {
     if (kid.heldByTeacher || !grabber.rig) return; // 被胖老师夹着：老师无敌，挣脱不了
     if (kid.escapeCd > 0) return;
     kid.escapeCd = config.combat.kidEscapeMinGap;
-    if (grabber.rig.armsLeft <= 0) {
-      if (kid.isPlayer && ctx.hud && kid.escapeCd <= config.combat.kidEscapeMinGap) {
-        ctx.hud.showToast(t('toast.cantEscape'), 1.4);
-      }
+    // 被抓的小朋友自己没手了：没法连按挣扎，挣脱不了
+    if (kid.rig && kid.rig.armsLeft <= 0) {
+      if (kid.isPlayer && ctx.hud) ctx.hud.showToast(t('toast.cantEscape'), 1.4);
       return;
     }
-    const need = grabber.rig.armsLeft >= 2 ? config.combat.kidEscapeFull : config.combat.kidEscapeOneArm;
+    if (grabber.rig.armsLeft <= 0) {
+      if (kid.isPlayer && ctx.hud) ctx.hud.showToast(t('toast.cantEscape'), 1.4);
+      return;
+    }
+    // 挣脱难度看“被抓的小朋友自己的手”：双手都在最快 1 秒，只剩一只手要 3 秒
+    const need = (kid.rig ? kid.rig.armsLeft : 0) >= 2 ? config.combat.kidEscapeFull : config.combat.kidEscapeOneArm;
     kid.escapeProg += config.combat.kidEscapePress;
     if (ctx.audio) ctx.audio.play('struggle', { pos: kid.root.position, vol: 0.7 });
     if (kid.escapeProg >= need - 1e-4) {
@@ -657,7 +700,11 @@ export function createFighters(ctx) {
       }
       return false;
     }
-    // 3) 空手：脚边道具 → 小朋友（双手完好）→ 跷跷板 / 秋千 / 铃铛
+    // 3) 紧贴飞碟转椅外圈站着：右键优先让转盘转起来（按得越快转得越快，转盘肉眼可见地加速）
+    if (ctx.rotary && typeof ctx.rotary.isNearRim === 'function' && ctx.rotary.isNearRim(f, 1.15) && ctx.rotary.tryKick(f)) {
+      return true;
+    }
+    // 4) 空手：脚边道具 → 小朋友（双手完好）→ 跷跷板 / 秋千 / 铃铛
     if (f.rig.armsLeft > 0 && tryPickup(f)) return true;
     const kid = findNearestKid(f, config.combat.grabKidRange);
     if (kid) {
@@ -675,7 +722,7 @@ export function createFighters(ctx) {
         return true;
       }
     }
-    // 4) 飞碟转椅外围：按得越快转得越快
+    // 5) 飞碟转椅外围：按得越快转得越快
     if (ctx.rotary && ctx.rotary.tryKick(f)) return true;
     return false;
   }
@@ -709,9 +756,25 @@ export function createFighters(ctx) {
         } else {
           const fx = Math.sin(f.facing);
           const fz = Math.cos(f.facing);
-          kid.root.position.set(f.root.position.x + fx * 0.62, f.root.position.y + 1.52, f.root.position.z + fz * 0.62);
-          kid.root.rotation.y = f.facing;
-          kid.facing = f.facing;
+          if (f.action === 'attack' && f.actionDuration > 0) {
+            // 左键抡起小朋友当长武器：跟着挥击曲线从身后扫到身前，距离 3 倍拳头
+            const u = Math.max(0, Math.min(1, f.actionTime / f.actionDuration));
+            const c = swingCurve(u);
+            const sweep = c < 0 ? c * 1.15 : c * 1.7;
+            const ang = f.facing + sweep;
+            const reach = 0.95 + 0.28 * Math.max(0, c);
+            kid.root.position.set(
+              f.root.position.x + Math.sin(ang) * reach,
+              f.root.position.y + 0.72 + 0.12 * Math.max(0, c),
+              f.root.position.z + Math.cos(ang) * reach
+            );
+            kid.root.rotation.y = ang;
+            kid.facing = ang;
+          } else {
+            kid.root.position.set(f.root.position.x + fx * 0.62, f.root.position.y + 1.52, f.root.position.z + fz * 0.62);
+            kid.root.rotation.y = f.facing;
+            kid.facing = f.facing;
+          }
           kid.vx = kid.vz = kid.vy = 0;
           kid.airborne = false;
         }
@@ -763,7 +826,7 @@ export function createFighters(ctx) {
 
     // Prioritize limbs so fights showcase comical arm & leg pops before torso cracks!
     const pool = [];
-    if (source === 'chair' || source === 'swing') {
+    if (source === 'chair' || source === 'swing' || source === 'kidSwing' || source === 'teacher') {
       // Sweeping hits love shearing off arms first, then legs
       pool.push(...attachedArms, ...attachedArms, ...attachedLegs);
     } else if (source === 'slide' || source === 'seesaw') {
@@ -780,8 +843,9 @@ export function createFighters(ctx) {
 
   function damageFighter(victim, amount, opts = {}) {
     if (!victim || !victim.alive) return false;
-    if (victim.carriedBy || victim.heldByTeacher || victim.teacherDropCd > 0) return false; // 被举着 / 刚被老师放下：暂时打不到
-    if (victim.invuln > 0 && opts.source !== 'ring') return false;
+    const bypassGuard = opts.bypassGuard === true; // 仅胖老师的教室惩罚使用：无视“被夹着/刚放下”的保护
+    if (!bypassGuard && (victim.carriedBy || victim.heldByTeacher || victim.teacherDropCd > 0)) return false; // 被举着 / 刚被老师放下：暂时打不到
+    if (!bypassGuard && victim.invuln > 0 && opts.source !== 'ring') return false;
 
     const attacker = opts.attacker || null;
     const source = opts.source || 'melee';
@@ -874,7 +938,7 @@ export function createFighters(ctx) {
     // Impact feel for player involvement
     if (!severed && source !== 'ring' && (victim.isPlayer || (attacker && attacker.isPlayer))) {
       hitstopTimer = Math.max(hitstopTimer, config.combat.hitstopShort);
-      camShake = Math.max(camShake, source === 'headbutt' || source === 'chair' ? 0.24 : 0.14);
+      camShake = Math.max(camShake, source === 'headbutt' || source === 'chair' || source === 'kidSwing' ? 0.24 : 0.14);
     }
 
     // Check head-to-leg clay continuity knockout rule!
@@ -921,18 +985,39 @@ export function createFighters(ctx) {
   }
 
   function performStrikeHitCheck(fighter) {
+    const C = config.combat;
     const isHeadbutt = fighter.action === 'headbutt';
-    const isChair = !isHeadbutt && isSwingProp(fighter.heldPickup);
-    const range = isHeadbutt
-      ? config.combat.headbuttRange
-      : (isChair ? config.combat.chairRange : config.combat.meleeRange);
-    const coneCos = isChair ? -0.1 : 0.25; // Wide horizontal chair sweep!
+    const kidWeapon = !isHeadbutt && !!fighter.carryingKid;
+    const heldKind = !isHeadbutt && !kidWeapon && fighter.heldPickup ? fighter.heldPickup.kind : null;
+    const rockWeapon = heldKind === 'rock';
+    const heavySwing = kidWeapon || heldKind === 'chair' || heldKind === 'pot' || heldKind === 'cactus';
+    const propSwing = heavySwing || rockWeapon;
+    const range = isHeadbutt ? C.headbuttRange : attackReachOf(fighter);
+    const coneCos = isHeadbutt ? 0.25
+      : kidWeapon ? -0.35
+      : (heldKind === 'pot' || heldKind === 'cactus') ? -0.18
+      : heldKind === 'chair' ? -0.12
+      : rockWeapon ? 0.05
+      : 0.25;
 
-    // Losing 1 arm trims heavy chair swing power (design rule)
-    let dmg = isHeadbutt
-      ? config.combat.headbuttDamage
-      : (isChair ? config.combat.chairDamage * (fighter.rig.armsLeft === 1 ? 0.78 : 1.0) : config.combat.punchDamage);
-    const knock = isHeadbutt ? 10.2 : (isChair ? 9.2 : 5.4);
+    // 伤害：拳头 9、石头 11、椅子/盆栽/仙人掌/抡小朋友 14；少一只手威力打 78 折
+    const armMult = fighter.rig.armsLeft === 1 ? 0.78 : 1.0;
+    let dmg;
+    if (isHeadbutt) dmg = C.headbuttDamage;
+    else if (rockWeapon) dmg = C.rockDamage * armMult;
+    else if (heavySwing) dmg = C.chairDamage * armMult;
+    else dmg = C.punchDamage;
+    const knock = isHeadbutt ? 10.2
+      : kidWeapon ? 11.5
+      : (heldKind === 'pot' || heldKind === 'cactus') ? 10.4
+      : heldKind === 'chair' ? 9.2
+      : rockWeapon ? 7.2
+      : 5.4;
+    const source = isHeadbutt ? 'headbutt'
+      : kidWeapon ? 'kidSwing'
+      : (heldKind === 'chair' || heldKind === 'pot' || heldKind === 'cactus') ? 'chair'
+      : rockWeapon ? 'rock'
+      : 'melee';
 
     const fx = Math.sin(fighter.facing);
     const fz = Math.cos(fighter.facing);
@@ -951,7 +1036,7 @@ export function createFighters(ctx) {
       const dir = new Engine.Vector3(dx || fx, 0, dz || fz).normalize();
       damageFighter(other, dmg, {
         attacker: fighter,
-        source: isHeadbutt ? 'headbutt' : (isChair ? 'chair' : 'melee'),
+        source,
         knockDir: dir,
         knockForce: knock,
       });
@@ -959,14 +1044,15 @@ export function createFighters(ctx) {
     }
 
     // Strike can also trigger playground swings or slam seesaws!
-    const strikePos = fighter.root.position.clone().add(new Engine.Vector3(fx * 1.4, 1.0, fz * 1.4));
+    const strikeFwd = Math.min(2.4, Math.max(1.4, range * 0.58));
+    const strikePos = fighter.root.position.clone().add(new Engine.Vector3(fx * strikeFwd, 1.0, fz * strikeFwd));
     if (ctx.hazards) {
-      ctx.hazards.applyImpact(strikePos, new Engine.Vector3(fx, 0, fz), isChair || isHeadbutt ? 8 : 5, fighter);
+      ctx.hazards.applyImpact(strikePos, new Engine.Vector3(fx, 0, fz), heavySwing || isHeadbutt ? 8 : rockWeapon ? 6 : 5, fighter);
     }
 
     if (landed) {
       if (ctx.audio) {
-        const sfx = isHeadbutt ? 'headbutt' : (isChair ? 'chairHit' : 'thwack');
+        const sfx = isHeadbutt ? 'headbutt' : heavySwing ? 'chairHit' : 'thwack';
         ctx.audio.play(sfx, { pos: strikePos, vol: 0.95 });
       }
       if (isHeadbutt) {
@@ -974,7 +1060,7 @@ export function createFighters(ctx) {
         fighter.vx = -fx * 3.5;
         fighter.vz = -fz * 3.5;
       }
-      if (isChair && fighter.heldPickup) {
+      if (heavySwing && fighter.heldPickup) {
         const chair = fighter.heldPickup;
         chair.uses -= 1;
         if (chair.kind === 'pot' || chair.kind === 'cactus') {
@@ -1000,6 +1086,7 @@ export function createFighters(ctx) {
           chair.root.position.copy(chair.spawn);
         }
       }
+      void propSwing;
     }
   }
 
@@ -1170,6 +1257,14 @@ export function createFighters(ctx) {
       input.lookDy = 0;
     }
 
+    // 被扔出去横着飞：这 0.8 秒交给抛物线物理，不能自己掰方向
+    if (f.thrownAir) {
+      input.consumeAction('attack');
+      input.consumeAction('grabD');
+      input.consumeAction('grabU');
+      return;
+    }
+
     // Camera-relative movement axes (W = away from camera, D = screen-right)
     vFwd.set(-Math.sin(camYaw), 0, -Math.cos(camYaw));
     vRight.set(Math.cos(camYaw), 0, -Math.sin(camYaw));
@@ -1279,6 +1374,8 @@ export function createFighters(ctx) {
 
   function updateAI(f, dt) {
     if (!f.alive || f.onSlide) return;
+    if (f.thrownAir) return; // 被扔出去横着飞：交给抛物线物理，AI 不许中途接管转向
+    if (f.aiFreeze) { f.vx = 0; f.vz = 0; return; } // 仅测试用：冻结其他人工智能，避免干扰实测
     const ai = f.ai;
     const pos = f.root.position;
     if (f.heldByTeacher) return; // 被胖老师夹着：老老实实被带进教室
@@ -1384,15 +1481,17 @@ export function createFighters(ctx) {
       }
     }
 
-    // 4. Combat decisions
-    if (f.heldPickup && f.heldPickup.kind !== 'chair' && dist > 4.2 && dist < 13.5 && f.throwCd <= 0) {
+    // 4. Combat decisions（攻击距离按拳头基准倍率：石头1.3× / 椅子2× / 盆栽2.5× / 抡小朋友3×）
+    const C = config.combat;
+    const strikeDist = f.rig.armsLeft === 0
+      ? C.headbuttRange * 0.95
+      : attackReachOf(f) * 0.92;
+
+    // 远程才扔手里的东西；进入近战距离后优先抱起盆栽/石头直接抡砸
+    if (f.heldPickup && f.heldPickup.kind !== 'chair' && dist > strikeDist * 1.08 && dist < 13.5 && f.throwCd <= 0) {
       triggerThrow(f, new Engine.Vector3(nx, 0, nz));
       return;
     }
-
-    const strikeDist = f.rig.armsLeft === 0
-      ? config.combat.headbuttRange * 0.95
-      : (isSwingProp(f.heldPickup) ? config.combat.chairRange * 0.92 : config.combat.meleeRange * 0.92);
 
     if (dist <= strikeDist && f.attackCd <= 0) {
       triggerAttack(f);
@@ -1415,6 +1514,26 @@ export function createFighters(ctx) {
       f.vx += ((mx / ml) * topSpd - f.vx) * Math.min(1, 7.5 * dt);
       f.vz += ((mz / ml) * topSpd - f.vz) * Math.min(1, 7.5 * dt);
     }
+  }
+
+  // 被扔出去的小朋友撞到墙 / 围栏 / 障碍物：受“一拳”的伤害并掉下来（每趟只结算一次）
+  function thrownKidHitsObstacle(f, nx, nz) {
+    if (!f.thrownAir || !f.alive || f.thrownHitCd > 0 || f.thrownHitSet?.has('wall')) return;
+    if (!f.thrownHitSet) f.thrownHitSet = new Set();
+    f.thrownHitSet.add('wall');
+    f.thrownHitCd = 0.6;
+    f.thrownAir = false;
+    const hn = new Engine.Vector3(nx || 0, 0, nz || 0);
+    if (hn.lengthSq() < 1e-4) hn.set(0, 0, 1);
+    hn.normalize();
+    damageFighter(f, config.combat.punchDamage, {
+      attacker: f.thrownBy,
+      source: 'kid',
+      knockDir: hn,
+      knockForce: 3.5,
+    });
+    if (ctx.audio) ctx.audio.play('thwack', { pos: f.root.position, vol: 0.9 });
+    f.thrownBy = null;
   }
 
   // ---- Shared Fighter Physics, Ring Damage & Poses ----
@@ -1510,7 +1629,9 @@ export function createFighters(ctx) {
         ? ctx.rotary.supportHeightAt(f.root.position.x, f.root.position.z, f) : null;
       const groundY = discY != null && discY > floorY ? discY : floorY;
       if (f.airborne || f.root.position.y > groundY + 0.04) {
-        f.vy -= config.fighters.gravity * dt;
+        // 被扔出去的小朋友受较慢的重力：横着直直往前飞更远，更像人形炮弹
+        const grav = f.thrownAir ? (config.combat.kidThrowGravity ?? config.fighters.gravity) : config.fighters.gravity;
+        f.vy -= grav * dt;
         f.root.position.y += f.vy * dt;
         if (f.root.position.y <= groundY) {
           f.root.position.y = groundY;
@@ -1544,21 +1665,7 @@ export function createFighters(ctx) {
       const hit = collide(f.root.position, config.fighters.radius, f.root, config.fighters.height);
       if (hit.hit && hit.normal) {
         // 被扔出去的小朋友撞到墙 / 障碍物 → 受“一拳”的伤害并掉下来
-        if (f.thrownAir && f.alive && f.thrownHitCd <= 0 && !f.thrownHitSet?.has('wall')) {
-          if (!f.thrownHitSet) f.thrownHitSet = new Set();
-          f.thrownHitSet.add('wall');
-          f.thrownHitCd = 0.6;
-          f.thrownAir = false;
-          const hn = new Engine.Vector3(hit.normal.x, 0, hit.normal.z);
-          damageFighter(f, config.combat.punchDamage, {
-            attacker: f.thrownBy,
-            source: 'kid',
-            knockDir: hn,
-            knockForce: 3.5,
-          });
-          if (ctx.audio) ctx.audio.play('thwack', { pos: f.root.position, vol: 0.9 });
-          f.thrownBy = null;
-        }
+        if (f.thrownAir && f.alive) thrownKidHitsObstacle(f, hit.normal.x, hit.normal.z);
         // Slide smoothly along walls once (never drain speed each frame)
         const vn = f.vx * hit.normal.x + f.vz * hit.normal.z;
         if (vn < 0) {
@@ -1571,12 +1678,14 @@ export function createFighters(ctx) {
       // （北侧教室区 |x|<18.2 允许穿过门洞进入教室，最北到后墙；其余区域仍是院子围栏）
       const maxX = config.arena.halfSize - 0.85;
       const maxZ = config.arena.halfSize - 0.85;
-      if (f.root.position.x < -maxX) f.root.position.x = -maxX;
-      if (f.root.position.x > maxX) f.root.position.x = maxX;
+      let clampedNx = 0, clampedNz = 0;
+      if (f.root.position.x < -maxX) { f.root.position.x = -maxX; clampedNx = 1; }
+      if (f.root.position.x > maxX) { f.root.position.x = maxX; clampedNx = -1; }
       const inClassBlock = Math.abs(f.root.position.x) < 18.2;
       const minZ = inClassBlock ? -31.62 : -24.8;
-      if (f.root.position.z < minZ) f.root.position.z = minZ;
-      if (f.root.position.z > maxZ) f.root.position.z = maxZ;
+      if (f.root.position.z < minZ) { f.root.position.z = minZ; clampedNz = 1; }
+      if (f.root.position.z > maxZ) { f.root.position.z = maxZ; clampedNz = -1; }
+      if ((clampedNx || clampedNz) && f.thrownAir && f.alive) thrownKidHitsObstacle(f, clampedNx, clampedNz);
 
       f.root.rotation.y = f.facing;
     }
@@ -1752,7 +1861,9 @@ export function createFighters(ctx) {
       escapeRatio: (() => {
         const g = playerFighter.carriedBy;
         if (!g) return 0;
-        const need = g.rig.armsLeft >= 2 ? config.combat.kidEscapeFull : g.rig.armsLeft === 1 ? config.combat.kidEscapeOneArm : 999;
+        if (rig.armsLeft <= 0 || g.rig.armsLeft <= 0) return 0; // 没手的小朋友 / 没手的抓人者：挣脱不了
+        // 双手都在被抓小朋友身上时 1 秒；只剩一只手 3 秒
+        const need = rig.armsLeft >= 2 ? config.combat.kidEscapeFull : config.combat.kidEscapeOneArm;
         return Math.min(1, playerFighter.escapeProg / need);
       })(),
       canGrabKid: !!findNearestKid(playerFighter, config.combat.grabKidRange),
@@ -1766,7 +1877,7 @@ export function createFighters(ctx) {
   function applyRemoteControl(f, dt) {
     const inp = f.netRemote;
     if (!inp) return;
-    if (!f.alive || f.onSlide || f.carriedBy) {
+    if (!f.alive || f.onSlide || f.carriedBy || f.thrownAir) {
       if (f.carriedBy && inp.acts && inp.acts.length) {
         for (const a of inp.acts) {
           if (a && (a.k === 'attack' || a.k === 'grabD')) struggleKid(f);
@@ -1921,6 +2032,9 @@ export function createFighters(ctx) {
       if (f.onDisc) flags |= 32;
       if (f.carriedBy || f.heldByTeacher) flags |= 64;
       if (f.gripDisc) flags |= 128;
+      if (f.carriedBy && f.carriedBy.action === 'attack') flags |= 256; // 被举着正在当武器抡（身体横过来）
+      if (f.thrownAir) flags |= 512; // 被扔出去横着直飞
+      if (f.carryingKid) flags |= 1024; // 手里举着小朋友（客户端用来播抡人姿势）
       out.push([
         +p.x.toFixed(2), +p.y.toFixed(2), +p.z.toFixed(2), +f.facing.toFixed(3),
         ACT_CODES[f.action] || 0, +f.actionTime.toFixed(3), +f.actionDuration.toFixed(3),
@@ -2033,6 +2147,12 @@ export function createFighters(ctx) {
   }
 
   // 自动化测试/调试快照（?test=1 时由 game.js 写到 document.body.dataset.dbg）
+  const hpOf = (f) => {
+    if (!f || !f.rig || !f.rig.limbs) return 0;
+    let s = 0;
+    for (const k of ['head', 'torso', 'armL', 'armR', 'legL', 'legR']) s += f.rig.limbs[k].hp;
+    return +s.toFixed(1);
+  };
   function getDebug() {
     const p = playerFighter;
     const alive = getAliveCount();
@@ -2056,7 +2176,9 @@ export function createFighters(ctx) {
         pcd: +p.attackCd.toFixed(2),
         facing: +p.facing.toFixed(2),
         alive: p.alive,
+        hp: hpOf(p),
         held: p.heldPickup ? p.heldPickup.kind : null,
+        heldUses: p.heldPickup ? p.heldPickup.uses : 0,
         onSlide: !!p.onSlide,
         arms: p.rig && p.rig.limbs ? (p.rig.limbs.armL.attached ? 1 : 0) + (p.rig.limbs.armR.attached ? 1 : 0) : 0,
         carryKid: !!p.carryingKid,
@@ -2068,14 +2190,32 @@ export function createFighters(ctx) {
         escape: +(p.escapeProg || 0).toFixed(2),
         vx: +p.vx.toFixed(2),
         vz: +p.vz.toFixed(2),
-        kid: p.carryingKid ? { x: +p.carryingKid.root.position.x.toFixed(2), z: +p.carryingKid.root.position.z.toFixed(2) } : null,
+        vy: +p.vy.toFixed(2),
+        kid: p.carryingKid ? {
+          x: +p.carryingKid.root.position.x.toFixed(2),
+          y: +p.carryingKid.root.position.y.toFixed(2),
+          z: +p.carryingKid.root.position.z.toFixed(2),
+          air: !!p.carryingKid.thrownAir,
+          vy: +p.carryingKid.vy.toFixed(2),
+        } : null,
       } : null,
-      teacher: ctx.teacher ? { on: ctx.teacher.isActive(), st: ctx.teacher.getState() } : null,
+      teacher: ctx.teacher ? {
+        on: ctx.teacher.isActive(),
+        st: ctx.teacher.getState(),
+        hits: ctx.teacher.getPunishHits ? ctx.teacher.getPunishHits() : 0,
+        hold: ctx.teacher.getHolding ? ctx.teacher.getHolding() : null,
+      } : null,
       rotary: ctx.rotary ? +ctx.rotary.getOmega().toFixed(2) : 0,
-      swing: ctx.hazards && typeof ctx.hazards.getSwingDebug === 'function' ? ctx.hazards.getSwingDebug() : null,
-      rivals: fighters.filter((f) => !f.isPlayer && f.alive).slice(0, 6).map((f) => ({
-        x: +f.root.position.x.toFixed(1), z: +f.root.position.z.toFixed(1), a: f.action,
+      rivalHpSum: +fighters.filter((f) => !f.isPlayer && f.alive).reduce((a, f) => a + hpOf(f), 0).toFixed(1),
+      flying: fighters.filter((f) => f.thrownAir).map((f) => ({
+        id: f.id, x: +f.root.position.x.toFixed(2), y: +f.root.position.y.toFixed(2), z: +f.root.position.z.toFixed(2),
+        vx: +f.vx.toFixed(2), vy: +f.vy.toFixed(2), vz: +f.vz.toFixed(2), hp: hpOf(f),
       })),
+      swing: ctx.hazards && typeof ctx.hazards.getSwingDebug === 'function' ? ctx.hazards.getSwingDebug() : null,
+      rivals: fighters.filter((f) => !f.isPlayer && f.alive).map((f, i) => ({
+        i, id: f.id, x: +f.root.position.x.toFixed(1), z: +f.root.position.z.toFixed(1),
+        a: f.action, hp: hpOf(f), carried: !!f.carriedBy,
+      })).slice(0, 8),
       koLog: koLog.slice(-14).map((k) => k.tag + ':' + k.src),
       fightersInRooms: fighters.filter((f) => f.alive && ctx.world && typeof ctx.world.getRoomAt === 'function' && ctx.world.getRoomAt(f.root.position.x, f.root.position.z) >= 0).length,
     };
@@ -2117,6 +2257,39 @@ export function createFighters(ctx) {
       if (!playerFighter) return false;
       const k = findNearestKid(playerFighter, 999);
       return k ? grabKid(playerFighter, k) : false;
+    },
+    // 仅 ?test=1 自动化测试用：把最近的一个空闲对手摆到玩家正前方 dist 米处（side 为横向偏移）
+    _testPlaceRival(dist = 4, side = 0) {
+      if (!playerFighter) return false;
+      const k = playerFighter.carryingKid;
+      let best = null;
+      let bd = 1e9;
+      for (const f of fighters) {
+        if (f.isPlayer || f === k || !f.alive || f.carriedBy || f.heldByTeacher) continue;
+        const d = Math.hypot(f.root.position.x - playerFighter.root.position.x, f.root.position.z - playerFighter.root.position.z);
+        if (d < bd) { bd = d; best = f; }
+      }
+      if (!best) return false;
+      const fx = Math.sin(playerFighter.facing);
+      const fz = Math.cos(playerFighter.facing);
+      const rx = Math.cos(playerFighter.facing);
+      const rz = -Math.sin(playerFighter.facing);
+      const x = playerFighter.root.position.x + fx * dist + rx * side;
+      const z = playerFighter.root.position.z + fz * dist + rz * side;
+      best.root.position.set(x, floorTopAt(x, z), z);
+      best.vx = best.vz = 0;
+      best.airborne = false;
+      best.action = 'none';
+      best.actionTime = 0;
+      best.actionDuration = 0;
+      return true;
+    },
+    // 仅 ?test=1 自动化测试用：冻结/恢复所有人工智能的行动，便于隔离测试单项机制
+    _testFreezeAI(on = true) {
+      for (const f of fighters) {
+        if (!f.isPlayer) { f.aiFreeze = !!on; f.vx = 0; f.vz = 0; }
+      }
+      return true;
     },
   };
 }

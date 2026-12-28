@@ -8,6 +8,15 @@ const easeInOutQuad = (t) => {
   return x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2;
 };
 
+// 统一的挥击曲线：0 → -1（蓄力后摆）→ +1（抡到身前）→ 0（收势）。
+// 大件武器（椅子/盆栽/小朋友）的命中判定在 u>=0.44 时正好扫到身前，动作和判定同步。
+export function swingCurve(u) {
+  const x = Math.max(0, Math.min(1, u));
+  if (x < 0.3) return -easeOutCubic(x / 0.3);
+  if (x < 0.64) return -1 + 2 * easeOutCubic((x - 0.3) / 0.34);
+  return 1 - easeInOutQuad((x - 0.64) / 0.36);
+}
+
 // 球形翻滚姿态参数（fighters.js 的位移阶段与这里共用同一套时间轴）
 export const ROLL_TUNING = {
   pivotY: 0.76,     // 绕身体重心（离地 0.76m）旋转，不再绕脚底转 → 不会钻到土里
@@ -245,15 +254,32 @@ export function updatePose(fighter, dt, speed) {
   root.rotation.x = 0;
   root.rotation.z = 0;
 
+  // 联机快照标志：256=被举着当武器抡、512=被扔出去直飞、1024=手里举着小朋友
+  const netFlags = fighter.netFlags || 0;
+  const horizontalCarried = !!(fighter.carriedBy
+    ? fighter.carriedBy.action === 'attack'
+    : (fighter.netCarried && (netFlags & 256)));
+  const horizontalFlight = !!fighter.thrownAir || !!(netFlags & 512);
+  const carryingKidNow = !!(fighter.carryingKid || (netFlags & 1024));
+  const horizontalWrap = !!(horizontalCarried || horizontalFlight);
+
   const rollWrap = root.userData && root.userData.rollWrap;
-  if (rollWrap && fighter.action !== 'dodge' && fighter.action !== 'slideball') {
+  if (rollWrap && fighter.action !== 'dodge' && fighter.action !== 'slideball' && !horizontalWrap) {
     rollWrap.position.set(0, 0, 0);
     rollWrap.rotation.set(0, 0, 0);
     rollWrap.scale.set(1, 1, 1);
   }
+  if (rollWrap && horizontalWrap) {
+    // 被当武器抡 / 被扔出去：整个人横过来（头朝前 +Z，脚朝后），绕身体中心旋转
+    const ang = horizontalCarried ? 1.42 : 1.5;
+    const cy = 0.86;
+    rollWrap.rotation.set(ang, 0, 0);
+    rollWrap.scale.set(1, 1, 1);
+    rollWrap.position.set(0, cy - cy * Math.cos(ang), -cy * Math.sin(ang));
+  }
 
   // 2. Base walk/idle cycle from the asset itself
-  const effectiveSpeed = (fighter.action === 'dodge' || fighter.action === 'slideball' || fighter.carriedBy) ? 0 : speed;
+  const effectiveSpeed = (fighter.action === 'dodge' || fighter.action === 'slideball' || fighter.carriedBy || horizontalWrap) ? 0 : speed;
   root.userData.tick?.(dt, effectiveSpeed);
 
   // 3. One-leg hop & clay limp overlay
@@ -284,11 +310,13 @@ export function updatePose(fighter, dt, speed) {
 
   // 4. Held item carry pose (when holding a rock / chair / potted plant / cactus)
   if (fighter.heldPickup && fighter.action === 'none') {
-    const isChair = fighter.heldPickup.kind === 'chair';
-    const isCactus = fighter.heldPickup.kind === 'cactus';
-    if (isChair && rig.armsLeft === 2) {
-      if (hasJoint(rig, 'armL')) j.armL.rotation.set(-1.15, -0.25, 0.35);
-      if (hasJoint(rig, 'armR')) j.armR.rotation.set(-1.15, 0.25, -0.35);
+    const heldKind = fighter.heldPickup.kind;
+    const isTwoHandProp = heldKind === 'chair' || heldKind === 'pot' || heldKind === 'cactus';
+    if (isTwoHandProp && rig.armsLeft === 2) {
+      // 椅子 / 大盆栽 / 大仙人掌：双手抱在身前
+      const raise = heldKind === 'chair' ? -1.15 : -1.3;
+      if (hasJoint(rig, 'armL')) j.armL.rotation.set(raise, -0.3, 0.38);
+      if (hasJoint(rig, 'armR')) j.armR.rotation.set(raise, 0.3, -0.38);
       if (hasJoint(rig, 'forearmL')) j.forearmL.rotation.set(-0.55, 0, 0);
       if (hasJoint(rig, 'forearmR')) j.forearmR.rotation.set(-0.55, 0, 0);
     } else {
@@ -299,15 +327,31 @@ export function updatePose(fighter, dt, speed) {
     }
   }
 
-  // 4b. 被小朋友举在手里：四肢乱蹬、身体倾斜
+  // 4b. 被小朋友举在手里 / 被当成长武器抡：四肢乱蹬
   if (fighter.carriedBy || fighter.netCarried) {
-    const w = Math.sin((fighter.carriedWiggle = (fighter.carriedWiggle || 0) + dt * 16)) * 0.55;
-    if (hasJoint(rig, 'armL')) j.armL.rotation.set(-0.6 + w, 0, 0.9 + w * 0.5);
-    if (hasJoint(rig, 'armR')) j.armR.rotation.set(-0.6 - w, 0, -0.9 + w * 0.5);
-    if (hasJoint(rig, 'legL')) j.legL.rotation.set(w, 0, 0.2);
-    if (hasJoint(rig, 'legR')) j.legR.rotation.set(-w, 0, -0.2);
-    if (hasJoint(rig, 'torso')) j.torso.rotation.x = 0.25;
-  } else if (fighter.carryingKid && fighter.action === 'none') {
+    if (horizontalCarried) {
+      // 被横着抡出去当“人形大棍”：身体已经横过来，手臂和腿向外乱挥
+      const w = Math.sin((fighter.carriedWiggle = (fighter.carriedWiggle || 0) + dt * 22)) * 0.5;
+      if (hasJoint(rig, 'armL')) j.armL.rotation.set(-1.2 + w * 0.4, 0, 0.9);
+      if (hasJoint(rig, 'armR')) j.armR.rotation.set(-1.2 - w * 0.4, 0, -0.9);
+      if (hasJoint(rig, 'legL')) j.legL.rotation.set(0.35 + w * 0.4, 0, 0.25);
+      if (hasJoint(rig, 'legR')) j.legR.rotation.set(0.35 - w * 0.4, 0, -0.25);
+    } else {
+      const w = Math.sin((fighter.carriedWiggle = (fighter.carriedWiggle || 0) + dt * 16)) * 0.55;
+      if (hasJoint(rig, 'armL')) j.armL.rotation.set(-0.6 + w, 0, 0.9 + w * 0.5);
+      if (hasJoint(rig, 'armR')) j.armR.rotation.set(-0.6 - w, 0, -0.9 + w * 0.5);
+      if (hasJoint(rig, 'legL')) j.legL.rotation.set(w, 0, 0.2);
+      if (hasJoint(rig, 'legR')) j.legR.rotation.set(-w, 0, -0.2);
+      if (hasJoint(rig, 'torso')) j.torso.rotation.x = 0.25;
+    }
+  } else if (horizontalFlight) {
+    // 被扔出去横着直飞：双手向前（像超人一样），双腿并拢伸直
+    if (hasJoint(rig, 'armL')) j.armL.rotation.set(-2.25, 0, 0.25);
+    if (hasJoint(rig, 'armR')) j.armR.rotation.set(-2.25, 0, -0.25);
+    if (hasJoint(rig, 'legL')) j.legL.rotation.set(0.12, 0, 0.06);
+    if (hasJoint(rig, 'legR')) j.legR.rotation.set(0.12, 0, -0.06);
+    if (hasJoint(rig, 'head')) j.head.rotation.x = -0.25;
+  } else if (carryingKidNow && fighter.action === 'none') {
     // 双手举着小朋友：两臂向前伸
     if (hasJoint(rig, 'armL')) j.armL.rotation.set(-1.5, 0, 0.3);
     if (hasJoint(rig, 'armR')) j.armR.rotation.set(-1.5, 0, -0.3);
@@ -321,36 +365,65 @@ export function updatePose(fighter, dt, speed) {
     : 0;
 
   if (fighter.action === 'attack') {
-    // Melee punch or heavy chair horizontal swing
-    const isChair = fighter.heldPickup && fighter.heldPickup.kind === 'chair';
-    const wind = u < 0.32 ? easeInOutQuad(u / 0.32) : 0;
-    const strike = u >= 0.32 && u < 0.68 ? easeOutCubic((u - 0.32) / 0.36) : (u >= 0.68 ? 1 - easeInOutQuad((u - 0.68) / 0.32) : 0);
+    // 统一挥击曲线 c：-1 蓄力后摆 → +1 打到身前 → 0 收势
+    const c = swingCurve(u);
+    const w = Math.max(0, -c);   // 蓄力权重
+    const st = Math.max(0, c);   // 打击权重
+    const kind = carryingKidNow ? 'kid' : (fighter.heldPickup ? fighter.heldPickup.kind : null);
+    const isKid = kind === 'kid';
+    const isHeavy = isKid || kind === 'chair' || kind === 'pot' || kind === 'cactus';
+    const isRock = kind === 'rock';
 
-    if (isChair) {
-      // Wide dramatic horizontal chair slam!
-      const yaw = wind * -1.05 + strike * 1.55;
+    if (isHeavy) {
+      // 双手抱起椅子 / 盆栽 / 仙人掌 / 小朋友：大幅横向抡过去，整个物体扫出一大片
+      const yaw = c < 0 ? c * (isKid ? 1.35 : 1.1) : c * (isKid ? 2.05 : 1.65);
       if (hasJoint(rig, 'torso')) {
-        j.torso.rotation.y += yaw * 0.65;
-        j.torso.rotation.x += 0.22 * strike;
+        j.torso.rotation.y += yaw * 0.8;
+        j.torso.rotation.x += 0.12 * w + 0.3 * st;
+        j.torso.rotation.z += (isKid ? 0.1 : 0.06) * c;
       }
-      if (hasJoint(rig, 'armR')) j.armR.rotation.set(-1.45 - 0.4 * wind + 0.55 * strike, 0.35 - 0.9 * strike, -0.45);
-      if (hasJoint(rig, 'armL')) j.armL.rotation.set(-1.45 - 0.4 * wind + 0.55 * strike, -0.35 - 0.7 * strike, 0.45);
-      if (hasJoint(rig, 'forearmR')) j.forearmR.rotation.set(-0.35, 0, 0);
-      if (hasJoint(rig, 'forearmL')) j.forearmL.rotation.set(-0.35, 0, 0);
-    } else {
-      // Snappy clay fist wind-up & punch
+      if (hasJoint(rig, 'armR')) {
+        j.armR.rotation.set(-1.2 - 0.55 * w + 0.5 * st, 0.55 - 1.55 * st - 0.15 * w, -0.55);
+      }
+      if (hasJoint(rig, 'armL')) {
+        j.armL.rotation.set(-1.2 - 0.55 * w + 0.5 * st, -0.55 - 0.6 * st + 0.15 * w, 0.55);
+      }
+      if (hasJoint(rig, 'forearmR')) j.forearmR.rotation.set(-0.35 - 0.15 * w, 0, 0);
+      if (hasJoint(rig, 'forearmL')) j.forearmL.rotation.set(-0.35 - 0.15 * w, 0, 0);
+    } else if (isRock) {
+      // 单手抄石头横抡：蓄力把石头拉到身后，再横扫过身前
       const side = rig.limbs.armR.attached ? 'R' : 'L';
       const s = side === 'L' ? 1 : -1;
       if (hasJoint(rig, 'torso')) {
-        j.torso.rotation.y += s * (-0.45 * wind + 0.65 * strike);
-        j.torso.rotation.x += 0.18 * strike;
+        j.torso.rotation.y += s * (0.85 * w - 1.1 * st);
+        j.torso.rotation.x += 0.12 * w + 0.22 * st;
       }
       if (hasJoint(rig, 'arm' + side)) {
-        j['arm' + side].rotation.set(0.55 * wind - 1.75 * strike, 0, s * 0.28);
+        j['arm' + side].rotation.set(-1.35 - 0.25 * w, s * (0.85 * w - 1.35 * st), s * 0.35);
       }
       if (hasJoint(rig, 'forearm' + side)) {
-        j['forearm' + side].rotation.set(-0.95 * wind - 0.15 * strike, 0, 0);
+        j['forearm' + side].rotation.set(-0.5 + 0.35 * st, 0, 0);
       }
+      const other = side === 'R' ? 'L' : 'R';
+      if (hasJoint(rig, 'arm' + other)) j['arm' + other].rotation.set(-0.75 - 0.2 * st, 0, side === 'R' ? 0.4 : -0.4);
+    } else {
+      // 空手“小拳拳”：先把拳头拉到身后蓄力，再拧腰把拳头直直打出去，另一只手护在脸旁
+      const side = rig.limbs.armR.attached ? 'R' : 'L';
+      const s = side === 'L' ? 1 : -1;
+      if (hasJoint(rig, 'torso')) {
+        j.torso.rotation.y += s * (0.85 * w - 0.95 * st);
+        j.torso.rotation.x += 0.08 * w + 0.32 * st;
+      }
+      if (hasJoint(rig, 'arm' + side)) {
+        j['arm' + side].rotation.set(1.05 * w - 2.05 * st, s * (0.3 * w + 0.15 * st), s * 0.3);
+      }
+      if (hasJoint(rig, 'forearm' + side)) {
+        j['forearm' + side].rotation.set(-1.55 * w + 0.02 * st, 0, 0);
+      }
+      if (hasJoint(rig, 'head')) j.head.rotation.x += 0.12 * st;
+      const other = side === 'R' ? 'L' : 'R';
+      if (hasJoint(rig, 'arm' + other)) j['arm' + other].rotation.set(-0.85 - 0.25 * st, 0, side === 'R' ? 0.4 : -0.4);
+      if (hasJoint(rig, 'forearm' + other)) j['forearm' + other].rotation.set(-1.15, 0, 0);
     }
   } else if (fighter.action === 'throw') {
     // Cartoon overhead lob wind-up -> snap forward

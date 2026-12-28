@@ -114,7 +114,7 @@ function buildTeacher() {
 export function createTeacher(ctx) {
   const root = buildTeacher();
   ctx.scene.add(root);
-  const q = { idle: true, active: false, state: 'idle', x: 0, y: 0, z: 0, yaw: 0, t: 0, chaseT: 0, holding: null, stepT: 0, speed: 0 };
+  const q = { idle: true, active: false, state: 'idle', x: 0, y: 0, z: 0, yaw: 0, t: 0, chaseT: 0, holding: null, stepT: 0, speed: 0, punishT: 0, punishHits: 0, punishDoneT: 0 };
   let combo = 0;
   let comboT = 0;
 
@@ -136,6 +136,9 @@ export function createTeacher(ctx) {
     q.state = 'idle';
     q.active = false;
     q.chaseT = 0;
+    q.punishT = 0;
+    q.punishHits = 0;
+    q.punishDoneT = 0;
     combo = 0;
     comboT = 0;
   }
@@ -168,6 +171,9 @@ export function createTeacher(ctx) {
     q.holding = null;
     q._roomX = null;
     q._entered = false;
+    q.punishT = 0;
+    q.punishHits = 0;
+    q.punishDoneT = 0;
     setPos(EXIT.x, EXIT.z);
     q.yaw = Math.atan2(0 - q.x, 0 - q.z);
     root.visible = true;
@@ -217,6 +223,19 @@ export function createTeacher(ctx) {
     root.position.set(q.x, q.y, q.z);
     root.rotation.y = q.yaw;
     const parts = root.userData.parts;
+    if (q.state === 'punish') {
+      // 在教室里揪着小朋友，抡起大戒尺一顿猛抽
+      q.stepT += dt * 24;
+      const sw = Math.sin(q.stepT);
+      parts.legs[0].rotation.x = 0;
+      parts.legs[1].rotation.x = 0;
+      parts.body.position.y = Math.abs(sw) * 0.08;
+      parts.body.rotation.z = sw * 0.08;
+      parts.arms[0].rotation.x = -1.05 + sw * 0.15;
+      parts.arms[1].rotation.x = -1.75 + sw * 1.25;
+      parts.head.rotation.z = sw * 0.1;
+      return;
+    }
     if (q.state === 'chase' || q.state === 'carry' || q.state === 'leave') {
       q.stepT += dt * (q.state === 'chase' ? 13 : 10);
       const sw = Math.sin(q.stepT);
@@ -292,10 +311,11 @@ export function createTeacher(ctx) {
       } else {
         const d = stepToward(cx, -27.6, 4.6, dt);
         if (d < 0.3) {
-          dropInside(cx);
-          q._entered = false;
-          q._roomX = null;
-          q.state = 'leave';
+          // 到教室了：先把小朋友按在跟前，抡起戒尺打一顿（至少 5 倍普通攻击伤害），打完再走开
+          q.state = 'punish';
+          q.punishT = 0;
+          q.punishHits = 0;
+          q.punishDoneT = 0;
         }
       }
       if (f) {
@@ -306,6 +326,61 @@ export function createTeacher(ctx) {
         f.root.rotation.y = q.yaw;
         f.vx = f.vz = f.vy = 0;
         f.airborne = false;
+      }
+    } else if (q.state === 'punish') {
+      // 胖老师的教室惩罚：把小朋友拎到面前，连打 5 下（每下 = 普通拳头 ×1.25，合计 6.25 倍拳伤，稳稳超过“至少 5 倍”），打完放下离开
+      const f = q.holding;
+      const hits = Math.max(1, (cfg && cfg.teacherPunishHits) || 5);
+      const hitDmg = Math.max(1, Math.round(((cfg && cfg.punchDamage) || 9) * ((cfg && cfg.teacherPunishMult) || 1.25)));
+      const interval = (cfg && cfg.teacherPunishInterval) || 0.16;
+      if (!f) {
+        q._roomX = null;
+        q._entered = false;
+        q.state = 'leave';
+      } else {
+        q.punishT += dt;
+        const fx = Math.sin(q.yaw);
+        const fz = Math.cos(q.yaw);
+        // 站在老师正前方，面向老师
+        const kx = q.x + fx * 1.0;
+        const kz = q.z + fz * 1.0;
+        f.root.position.set(kx, floorTopAt(kx, kz), kz);
+        f.root.rotation.y = q.yaw + Math.PI;
+        f.vx = f.vz = f.vy = 0;
+        f.airborne = false;
+
+        while (f.alive && q.punishHits < hits && q.punishT >= 0.12 + q.punishHits * interval) {
+          q.punishHits++;
+          // 老师无敌，这一下无视“被夹着/刚被放下”的保护，直接结算伤害 + 受击特效 + 哭喊声
+          const dir = new Engine.Vector3(fx * 0.7 + (Math.random() - 0.5) * 0.6, 0, fz * 0.7 + (Math.random() - 0.5) * 0.6);
+          if (dir.lengthSq() > 1e-4) dir.normalize();
+          if (ctx.fighters && typeof ctx.fighters.damageFighter === 'function') {
+            ctx.fighters.damageFighter(f, hitDmg, {
+              source: 'teacher',
+              knockDir: dir,
+              knockForce: 1.2,
+              bypassGuard: true,
+            });
+          }
+          if (ctx.audio) ctx.audio.play('thwack', { pos: f.root.position, vol: 0.95 });
+        }
+
+        if (!f.alive) {
+          // 被打晕了：直接放下离开
+          dropInside(q._roomX != null ? q._roomX : pickRoom());
+          q._roomX = null;
+          q._entered = false;
+          q.state = 'leave';
+        } else if (q.punishHits >= hits) {
+          q.punishDoneT += dt;
+          if (q.punishDoneT >= 0.28) {
+            dropInside(q._roomX != null ? q._roomX : pickRoom());
+            q._roomX = null;
+            q._entered = false;
+            q.punishDoneT = 0;
+            q.state = 'leave';
+          }
+        }
       }
     } else if (q.state === 'leave') {
       const d = stepToward(EXIT.x, EXIT.z, 5.0, dt);
@@ -328,8 +403,7 @@ export function createTeacher(ctx) {
         p.x += (dx / d) * (0.95 - d);
         p.z += (dz / d) * (0.95 - d);
       }
-      if (f.teacherDropCd > 0) f.teacherDropCd -= dt;
-    }
+      }
     syncVisual(dt);
     void cfg;
   }
@@ -361,6 +435,11 @@ export function createTeacher(ctx) {
     if (q.state === 'chase') {
       parts.arms[0].rotation.x = -1.25 + sw * 0.18;
       parts.arms[1].rotation.x = -1.25 - sw * 0.18;
+    } else if (q.state === 'punish') {
+      parts.legs[0].rotation.x = 0;
+      parts.legs[1].rotation.x = 0;
+      parts.arms[0].rotation.x = -1.05 + sw * 0.15;
+      parts.arms[1].rotation.x = -1.75 + sw * 1.25;
     } else {
       parts.arms[0].rotation.x = sw * 0.5;
       parts.arms[1].rotation.x = -sw * 0.5;
@@ -376,6 +455,8 @@ export function createTeacher(ctx) {
     applyNetState,
     isActive: () => q.active,
     getState: () => q.state,
+    getPunishHits: () => q.punishHits,
+    getHolding: () => (q.holding ? (q.holding.id || '?') : null),
     forceChase: () => { if (!q.active) spawn(); },
   };
 }

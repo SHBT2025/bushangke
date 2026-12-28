@@ -6,6 +6,10 @@ import { t } from '../i18n.js';
 export function createRotary(ctx) {
   const R = 2.05;
   const TOP_Y = 0.56;
+  // 转速阈值：|omega| 超过 FAST 才算“转得很快”，才会把人弹飞并造成一点点伤害；
+  // 没到很快时碰到/站上去完全无害（只会跟着慢慢转）。
+  const fastSpin = () => (ctx.config && ctx.config.combat && ctx.config.combat.rotaryFastSpin) || 2.8;
+  const spinStep = () => (ctx.config && ctx.config.combat && ctx.config.combat.rotarySpinStep) || 2.0;
   let root = null;
   let rotor = null;
   let cx = 0;
@@ -49,18 +53,26 @@ export function createRotary(ctx) {
     const dist = Math.hypot(dx, dz);
     if (dist > R - 0.08) return null;
     // 高速旋转时盘面不是“电梯”：被撞开后的冷却期内不能从侧面走进高速转盘
-    if (f && !f.onDisc && Math.abs(omega) > 2.7 && f.rotaryCd > 0) return null;
+    if (f && !f.onDisc && Math.abs(omega) > fastSpin() && f.rotaryCd > 0) return null;
     return cy + TOP_Y;
+  }
+
+  // 是否紧贴着转椅外圈站着（用来让右键优先“推转盘”，不被地上的石头等抢走）
+  function isNearRim(fighter, extra = 1.15) {
+    if (!root || !fighter || !fighter.alive || fighter.onDisc) return false;
+    const p = fighter.root.position;
+    const dist = Math.hypot(p.x - cx, p.z - cz);
+    return dist >= R - 0.25 && dist <= R + extra;
   }
 
   function tryKick(fighter) {
     if (!root || !fighter || !fighter.alive) return false;
     const p = fighter.root.position;
     const dist = Math.hypot(p.x - cx, p.z - cz);
-    if (dist < R - 0.2 || dist > R + 1.9 || fighter.onDisc) return false;
-    omega = Math.max(-7.2, Math.min(7.2, omega + 1.85));
-    if (ctx.audio) ctx.audio.play('spin', { pos: root.position, vol: 0.8 });
-    if (ctx.effects) ctx.effects.puffDust(root.position, 0.9, 2);
+    if (dist < R - 0.2 || dist > R + 2.3 || fighter.onDisc) return false;
+    omega = Math.max(-8.2, Math.min(8.2, omega + spinStep()));
+    if (ctx.audio) ctx.audio.play('spin', { pos: root.position, vol: 0.85 });
+    if (ctx.effects) ctx.effects.puffDust(root.position, 0.95, 2);
     return true;
   }
 
@@ -77,14 +89,15 @@ export function createRotary(ctx) {
     const nz = vtz / (spd || 1);
     const rx = dx / d;
     const rz = dz / d;
-    const out = Math.min(13.5, spd * 0.9 + 2.2);
-    f.vx = nx * out + rx * 3.2;
-    f.vz = nz * out + rz * 3.2;
-    f.vy = 5.6;
+    const out = Math.min(14.5, spd * 1.0 + 3.0);
+    f.vx = nx * out + rx * 4.6;
+    f.vz = nz * out + rz * 4.6;
+    f.vy = 6.2;
     f.airborne = true;
+    f.launchedByHazard = true;
     f.onDisc = false;
     f.gripDisc = false;
-    f.rotaryCd = 0.9;
+    f.rotaryCd = 1.0;
     if (f.action === 'none') f.action = 'none';
     const dir = new Engine.Vector3(nx, 0, nz);
     if (ctx.fighters && typeof ctx.fighters.damageFighter === 'function') {
@@ -95,7 +108,7 @@ export function createRotary(ctx) {
       });
     }
     if (ctx.audio) ctx.audio.play('swing', { pos: p, vol: 0.95 });
-    if (ctx.effects) ctx.effects.puffDust(p, 1.3, 4);
+    if (ctx.effects) ctx.effects.puffDust(p, 1.4, 5);
     if (f.isPlayer && ctx.hud) ctx.hud.showToast(t('toast.rotaryFly'), 1.8);
     void hard;
   }
@@ -141,10 +154,10 @@ export function createRotary(ctx) {
           f.vz = 0;
           f.vy = 0;
           f.airborne = false;
-        } else if (Math.abs(omega) > 2.15) {
+        } else if (Math.abs(omega) > fastSpin()) {
           fling(f, true);
         } else {
-          // 转得慢：站在台面上跟着慢慢转，可以正常走下来
+          // 转得慢：站在台面上跟着慢慢转，不伤血、不弹飞，可以正常走下来
           const a = Math.atan2(dx, dz) + omega * dt;
           p.x = cx + Math.sin(a) * dist;
           p.z = cz + Math.cos(a) * dist;
@@ -154,18 +167,19 @@ export function createRotary(ctx) {
       } else {
         const grounded = !f.airborne && !f.carriedBy && !f.heldByTeacher && !f.onSlide;
         const rimBand = dist > R - 0.38 && dist < R + 0.55;
-        if (grounded && f.rotaryCd <= 0 && Math.abs(omega) > 2.7 && rimBand) {
-          // 走路撞上高速旋转的转椅侧面：被弹飞 + 一点点伤害
-          f.rotaryCd = 0.95;
+        if (grounded && f.rotaryCd <= 0 && Math.abs(omega) > fastSpin() && rimBand) {
+          // 走路撞上高速旋转的转椅侧面：被大力弹飞出去 + 一点点伤害
+          f.rotaryCd = 1.05;
           const nx = dx / (dist || 1);
           const nz = dz / (dist || 1);
           const sign = omega >= 0 ? 1 : -1;
           const tangX = nz * sign;
           const tangZ = -nx * sign;
-          f.vx = nx * 5.5 + tangX * 4.5;
-          f.vz = nz * 5.5 + tangZ * 4.5;
-          f.vy = 3.4;
+          f.vx = nx * 7.4 + tangX * 6.4;
+          f.vz = nz * 7.4 + tangZ * 6.4;
+          f.vy = 5.4;
           f.airborne = true;
+          f.launchedByHazard = true;
           if (ctx.fighters && typeof ctx.fighters.damageFighter === 'function') {
             ctx.fighters.damageFighter(f, ctx.config.combat.rotaryBumpDamage, {
               source: 'rotary',
@@ -173,8 +187,10 @@ export function createRotary(ctx) {
               knockForce: 0,
             });
           }
-          if (ctx.audio) ctx.audio.play('thwack', { pos: p, vol: 0.8 });
-        } else if (grounded && Math.abs(omega) > 2.7 && f.rotaryCd > 0 && dist < R + 0.08) {
+          if (ctx.audio) ctx.audio.play('thwack', { pos: p, vol: 0.85 });
+          if (ctx.effects) ctx.effects.puffDust(p, 1.3, 4);
+          if (f.isPlayer && ctx.hud) ctx.hud.showToast(t('toast.rotaryFly'), 1.8);
+        } else if (grounded && Math.abs(omega) > fastSpin() && f.rotaryCd > 0 && dist < R + 0.08) {
           // 被弹开后的冷却里，高速转盘侧壁是实体：不许穿进盘里
           const nx = dx / (dist || 1);
           const nz = dz / (dist || 1);
@@ -202,11 +218,13 @@ export function createRotary(ctx) {
     bindFromWorld,
     reset,
     tryKick,
+    isNearRim,
     update,
     supportHeightAt,
     applyNetState,
     getOmega: () => omega,
     getAngle: () => angle,
+    setOmega: (v) => { omega = Number.isFinite(Number(v)) ? Number(v) : 0; }, // 供测试/调试直接设定转速
     getPos: () => ({ x: cx, y: cy, z: cz, r: R }),
   };
 }

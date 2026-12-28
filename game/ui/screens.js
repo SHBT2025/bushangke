@@ -412,6 +412,7 @@ export function createScreens(ctx) {
   pauseEl.querySelector('#cg-resume-btn').addEventListener('click', (e) => {
     e.stopPropagation();
     if (ctx.match) ctx.match.resume();
+    if (ctx.lockPointer) ctx.lockPointer(); // 点“继续”后重新把鼠标锁回游戏里
   });
   pauseEl.querySelector('#cg-restart-pause-btn').addEventListener('click', (e) => {
     e.stopPropagation();

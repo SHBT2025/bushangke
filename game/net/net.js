@@ -504,6 +504,7 @@ export function createNet(ctx) {
     ctx.match.startRun({ mp: true });
     applyLabelsFromMatch(match);
     if (ctx.hud) ctx.hud.showToast(t('net.matchStart'), 1.8);
+    if (ctx.lockPointer) ctx.lockPointer(); // 默认进对局就锁定鼠标控制方向
   }
 
   // 联机比赛头顶标签：人类参赛者显示自己的用户名，其余 NPC 统一显示「人工智能」
@@ -587,6 +588,7 @@ export function createNet(ctx) {
       if (ctx.hud) ctx.hud.setVisible(true);
       hideBanner();
       if (ctx.hud) ctx.hud.showToast(t('net.matchStart'), 1.6);
+      if (ctx.lockPointer) ctx.lockPointer(); // 默认进对局就锁定鼠标控制方向
     } else {
       ctx.state.phase = 'watching';
       if (ctx.hud) ctx.hud.setVisible(false);
