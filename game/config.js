@@ -79,11 +79,11 @@ export const CONFIG = {
     gravity: 24,
   },
 
-  // Clay toughness & combat tuning (~4 average hits to sever a limb)
+  // Clay toughness & combat tuning（本轮所有部位血量 ×2：手臂/腿 80、躯干 220、头 170）
   combat: {
-    limbMaxHp: 40,
-    torsoMaxHp: 110,
-    headMaxHp: 85,
+    limbMaxHp: 80,
+    torsoMaxHp: 220,
+    headMaxHp: 170,
     punchDamage: 9,
     chairDamage: 14,
     rockDamage: 11,
@@ -107,6 +107,20 @@ export const CONFIG = {
     headbuttCooldown: 0.78,
     throwCooldown: 0.52,
     ringDamagePerSec: 6.5,
+    // —— 本轮新增玩法参数 ——
+    seesawDamage: 2.5,       // 跷跷板把人弹飞：几乎不疼
+    slideCannonDamage: 11,   // 滑梯变球炮弹撞人：和石头扔过去一样（rockDamage）
+    rotaryFlingDamage: 4,    // 飞碟转椅把人甩飞：一点点伤害
+    rotaryBumpDamage: 3,     // 走路撞上高速旋转的转椅：一点点伤害
+    grabKidRange: 2.0,       // 右键抓小朋友的距离（需双手完好）
+    kidCarrySpeedMult: 0.8,  // 抱着小朋友时跑得慢一点
+    kidThrowSpeed: 13.0,     // 把小朋友扔出去的速度
+    kidEscapeFull: 1.0,      // 双手完好的抓人者：被抓者连按最快 1 秒挣脱
+    kidEscapeOneArm: 3.0,    // 抓人者只剩 1 只手：3 秒
+    kidEscapePress: 0.1,     // 每按一次算 0.1 秒（连按最快约 10 次/秒）
+    kidEscapeMinGap: 0.085,  // 两次有效按键最小间隔
+    bellTeacherCount: 5,     // 连续敲铃 5 下 → 胖老师冲进操场
+    bellTeacherWindow: 7.0,  // 连续敲铃的时间窗口（秒）
   },
 
   // 240-second match clock & shrinking chalk ring

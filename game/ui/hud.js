@@ -516,8 +516,16 @@ export function createHud(ctx) {
         elItem.classList.add('headbutt-mode');
       } else {
         elItem.classList.remove('headbutt-mode');
-        if (ps.heldKind === 'chair') {
+        if (ps.carried) {
+          elItem.innerHTML = `${iconHand}<span>${t('btn.struggle')} ${Math.round((ps.escapeRatio || 0) * 100)}%</span>`;
+        } else if (ps.carryingKid) {
+          elItem.innerHTML = `${iconHand}<span>${t('btn.throwKid')}</span>`;
+        } else if (ps.heldKind === 'chair') {
           elItem.innerHTML = `${iconChair}<span>${t('hud.chair', { n: ps.heldUses })}</span>`;
+        } else if (ps.heldKind === 'pot') {
+          elItem.innerHTML = `${iconRock}<span>${t('hud.pot', { n: ps.heldUses })}</span>`;
+        } else if (ps.heldKind === 'cactus') {
+          elItem.innerHTML = `${iconRock}<span>${t('hud.cactus', { n: ps.heldUses })}</span>`;
         } else if (ps.heldKind === 'rock') {
           elItem.innerHTML = `${iconRock}<span>${t('hud.rock')}</span>`;
         } else {

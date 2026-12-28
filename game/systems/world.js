@@ -12,6 +12,8 @@ import { makeSteelSlide } from '../assets/steel-slide.js';
 import { makeSchoolhouseWall } from '../assets/schoolhouse-wall.js';
 import { makePerimeterFence } from '../assets/perimeter-fence.js';
 import { makeEnvBoulder } from '../assets/env-boulder.js';
+import { makePotPlant, makeCactus } from '../assets/garden-pots.js';
+import { makeSpinDisc } from '../assets/spin-disc.js';
 import { createClassrooms, ROOM_CENTERS } from './classrooms.js';
 
 // 大滑滑梯：把钢制滑梯放大 1.6 倍（高约 4.4 米、滑道约 12 米长），摆在院子东侧
@@ -234,6 +236,11 @@ export function createWorld(ctx) {
   placeProp(bigSlide, BIG_SLIDE.x, BIG_SLIDE.z, BIG_SLIDE.yaw, { scale: BIG_SLIDE.scale });
   scene.add(bigSlide);
 
+  // 6b. 飞碟转椅（会转的 UAV 圆盘）：在操场西南角
+  const rotary = makeSpinDisc();
+  placeProp(rotary, -19.0, 19.5, 0);
+  scene.add(rotary);
+
   // 7. Ground story decals (hopscotch + sandbox dirt depression from top-down map)
   const hopscotch = createHopscotchDecal();
   hopscotch.position.set(13.5, yardY + 0.03, 17.5);
@@ -314,6 +321,35 @@ export function createWorld(ctx) {
     });
   }
 
+  // 8b. 教室旁的盆栽和仙人掌：可以右键拿起来当道具砸人 / 扔出去（和椅子一样）
+  const plantSpawnCoords = [
+    [-15.9, -24.45, 'pot'], [-5.7, -24.45, 'cactus'], [-1.55, -24.45, 'pot'],
+    [1.55, -24.45, 'cactus'], [8.65, -24.45, 'pot'], [15.9, -24.45, 'cactus'],
+    [-11.6, -18.7, 'pot'], [11.6, -18.7, 'cactus'],
+  ];
+  for (let i = 0; i < plantSpawnCoords.length; i++) {
+    const [x, z, kind] = plantSpawnCoords[i];
+    const root = kind === 'cactus' ? makeCactus() : makePotPlant();
+    root.userData.collider = 'none';
+    const y = floorTopAt(x, z);
+    root.position.set(x, y, z);
+    root.rotation.y = (i * 1.11) % (Math.PI * 2);
+    scene.add(root);
+    pickups.push({
+      id: `${kind}-${i}`,
+      kind,
+      root,
+      spawn: new Engine.Vector3(x, y, z),
+      holder: null,
+      state: 'ground',
+      vx: 0, vy: 0, vz: 0,
+      owner: null,
+      uses: 8,
+      spinX: 0, spinZ: 0,
+      hitCooldown: 0,
+    });
+  }
+
   // 9. Four hidden chalk-doodle stickers tucked behind landmarks
   const stickerCoords = [
     [-19.5, 9.5],    // Behind rusted swings
@@ -342,6 +378,7 @@ export function createWorld(ctx) {
       p.state = 'ground';
       p.vx = p.vy = p.vz = 0;
       p.hitCooldown = 0;
+      if (p.kind === 'pot' || p.kind === 'cactus') p.uses = 8;
       if (p.kind === 'chair') {
         p.uses = config.combat.chairMaxUses;
         p.root.userData.interactions?.resetWear?.();
@@ -352,6 +389,9 @@ export function createWorld(ctx) {
       st.found = false;
       st.mesh.visible = true;
     }
+    bellCombo = 0;
+    bellComboT = 0;
+    bellHitCd = 0;
     classrooms.reset(); // 被打碎的玻璃窗全部复原
   }
 
@@ -575,13 +615,27 @@ export function createWorld(ctx) {
   const BELL_POS = new Engine.Vector3(0, 1.95, -0.12); // 铃铛球心（世界坐标）
   let bellHitCd = 0;
   let bellHitCount = 0;
+  let bellCombo = 0;
+  let bellComboT = 0;
+  const BELL_COMBO_NEED = 5;
+  const BELL_COMBO_WINDOW = 7.0;
   function ringBellFromHit(strength = 1) {
     if (bellHitCd > 0) return false;
     bellHitCd = 0.22;
     bellHitCount++;
+    bellCombo++;
+    bellComboT = BELL_COMBO_WINDOW;
     bellPodium.userData.interactions?.ring?.(strength);
     if (ctx.audio) ctx.audio.play('bell', { pos: BELL_POS, vol: 1.05 });
     if (ctx.effects && typeof ctx.effects.ringBellPulse === 'function') ctx.effects.ringBellPulse();
+    if (ctx.hud && bellCombo >= 2 && bellCombo < BELL_COMBO_NEED) {
+      ctx.hud.showToast('🔔 叮叮叮！ ' + bellCombo + '/' + BELL_COMBO_NEED, 1.1);
+    }
+    if (bellCombo >= BELL_COMBO_NEED) {
+      bellCombo = 0;
+      bellComboT = 0;
+      if (ctx.teacher) ctx.teacher.onBellRung();
+    }
     return true;
   }
   // 飞来的石头 / 椅子撞到铃铛（fighters.js 调用）
@@ -602,10 +656,19 @@ export function createWorld(ctx) {
     return ringBellFromHit(strength);
   }
 
+  // 右键拉铃绳：直接敲一下
+  function pullBell() {
+    return ringBellFromHit(0.9);
+  }
+
   let windTime = 0;
   function update(dt) {
     windTime += dt;
     if (bellHitCd > 0) bellHitCd = Math.max(0, bellHitCd - dt);
+    if (bellComboT > 0) {
+      bellComboT -= dt;
+      if (bellComboT <= 0) bellCombo = 0;
+    }
 
     // Stagger dressing work over 3 frames after the title first appears
     if (dressingActive) {
@@ -644,6 +707,7 @@ export function createWorld(ctx) {
       swings: [swingSet],
       seesaws: [seesawEast, seesawWest],
       slides: [steelSlide, bigSlide],
+      rotary,
       classrooms,
       pickups,
       stickers,
@@ -659,6 +723,8 @@ export function createWorld(ctx) {
     ringBell,
     hitBell,
     hitBellAt,
+    pullBell,
+    bellPos: BELL_POS,
     bellHitCount: () => bellHitCount,
     // 五间教室相关（fighters.js 导航 / 镜头 / 投掷物 / 玻璃破碎都用它）
     classrooms,

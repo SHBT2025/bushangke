@@ -502,7 +502,26 @@ export function createNet(ctx) {
     ctx.fighters.setLocalSlot(0);
     state.queuedActs.length = 0;
     ctx.match.startRun({ mp: true });
+    applyLabelsFromMatch(match);
     if (ctx.hud) ctx.hud.showToast(t('net.matchStart'), 1.8);
+  }
+
+  // 联机比赛头顶标签：人类参赛者显示自己的用户名，其余 NPC 统一显示「人工智能」
+  function applyLabelsFromMatch(match) {
+    if (!ctx.fighters || typeof ctx.fighters.applyMatchLabels !== 'function') return;
+    const total = (ctx.config && ctx.config.fighters && ctx.config.fighters.totalCount) || 20;
+    const arr = [];
+    for (let i = 0; i < total; i++) arr.push('__NPC__');
+    const ps = (match && match.participants) || [];
+    for (let i = 0; i < ps.length; i++) {
+      const p = ps[i];
+      const slot = p && typeof p.slot === 'number' ? p.slot : i;
+      if (slot >= 0 && slot < total) arr[slot] = p.name || '';
+    }
+    ctx.fighters.applyMatchLabels(arr);
+  }
+  function clearLabels() {
+    if (ctx.fighters && typeof ctx.fighters.clearMatchLabels === 'function') ctx.fighters.clearMatchLabels();
   }
 
   function pushHostEvent(ev) {
@@ -519,6 +538,7 @@ export function createNet(ctx) {
     ri.mz = Number(d.mz) || 0;
     ri.ax = Number(d.ax) || 0;
     ri.az = Number(d.az) || 0;
+    ri.gh = !!d.gh;
     if (Array.isArray(d.acts)) {
       for (const a of d.acts) {
         if (a && typeof a.k === 'string') ri.acts.push(a);
@@ -561,6 +581,7 @@ export function createNet(ctx) {
     state.view = 'none';
     ctx.fighters.clearRemoteInputs();
     ctx.match.startRun({ mp: true, noHints: true, hideHud: kind !== 'guest' });
+    applyLabelsFromMatch(match);
     if (kind === 'guest') {
       ctx.fighters.setLocalSlot(slot);
       if (ctx.hud) ctx.hud.setVisible(true);
@@ -595,6 +616,7 @@ export function createNet(ctx) {
     state.watchMatch = match;
     state.guestBell0 = -1;
     ctx.match.startRun({ mp: true, noHints: true, hideHud: true });
+    applyLabelsFromMatch(match);
     ctx.state.phase = 'watching';
     if (ctx.hud) ctx.hud.setVisible(false);
     updateWatchBanner();
@@ -634,14 +656,18 @@ export function createNet(ctx) {
         L.torso.hp = (hp[4] / 100) * L.torso.maxHp;
       }
       const hc = a[9];
-      f.heldPickup = hc === 0 ? null : { kind: hc === 2 ? 'chair' : 'rock', uses: a[10] || 0 };
+      const HK = [null, 'rock', 'chair', 'pot', 'cactus'];
+      f.heldPickup = hc === 0 ? null : { kind: HK[hc] || 'rock', uses: a[10] || 0 };
       const fl = a[11];
       f.alive = !!(fl & 1);
       f.airborne = !!(fl & 2);
       f.onSlide = !!(fl & 4);
       f.outsideRing = !!(fl & 8);
       f.invuln = (fl & 16) ? 0.5 : 0;
+      f.netFlags = fl;
     }
+    // 名字标签 / 飞碟转椅转速 / 胖老师状态
+    if (typeof ctx.fighters.applyNetSnapshotExtras === 'function') ctx.fighters.applyNetSnapshotExtras(d);
 
     // 道具（石头/椅子）：位置、持有者、飞行状态
     const pks = ctx.world.getManifest().pickups;
@@ -769,6 +795,7 @@ export function createNet(ctx) {
     state.localSlot = -1;
     state.matchInfo = null;
     ctx.fighters.clearRemoteInputs();
+    clearLabels();
     ctx.match.toTitle();
     if (state.room) { state.view = 'room'; renderOverlay(); }
     else { state.view = 'lobby'; sendWs({ t: 'list' }); renderOverlay(); }
@@ -839,8 +866,8 @@ export function createNet(ctx) {
     let text;
     if (r.state === 'playing' && r.match) {
       text = t('adm.watchBanner', { name, n: r.match.participants ? r.match.participants.length : 0 });
-    } else if (state.watchEnded && r.lastResult && r.lastResult.winnerName) {
-      text = t('adm.watchEnded', { name, winner: r.lastResult.winnerName });
+    } else if (state.watchEnded && r.lastResult && (r.lastResult.winnerName || r.lastResult.winnerIsNpc)) {
+      text = t('adm.watchEnded', { name, winner: r.lastResult.winnerIsNpc ? t('npc.name') : r.lastResult.winnerName });
     } else {
       text = t('adm.watchIdle', { name });
     }
@@ -1326,7 +1353,7 @@ export function createNet(ctx) {
         '</tr>';
     }
     rp.innerHTML =
-      '<h2>' + esc(t('res.mpTitle', { name: res.winnerName || '' })) + '</h2>' +
+      '<h2>' + esc(t('res.mpTitle', { name: res.winnerIsNpc ? t('npc.name') : (res.winnerName || '') })) + '</h2>' +
       '<p class="n-hint">' + esc(t('res.mpSub')) + '</p>' +
       '<table class="n-table"><thead><tr>' +
         '<th>' + esc(t('res.col.place')) + '</th><th>' + esc(t('res.col.player')) + '</th><th>' + esc(t('res.col.kos')) + '</th><th>' + esc(t('res.col.record')) + '</th>' +
@@ -1515,6 +1542,7 @@ export function createNet(ctx) {
     overlay.classList.remove('open');
     state.view = 'none';
     hideBanner();
+    clearLabels();
     if (ctx.fighters && ctx.fighters.clearRemoteInputs) ctx.fighters.clearRemoteInputs();
   }
   function afterSingleStart() {
@@ -1583,8 +1611,10 @@ export function createNet(ctx) {
       input.lookDx = 0;
       input.lookDy = 0;
       // 消费动作边沿，攒到下一个输入包里发给主持端
-      if (input.consumeAction('pickup')) state.queuedActs.push({ k: 'pickup' });
-      if (input.consumeAction('throw')) state.queuedActs.push({ k: 'throw' });
+      if (input.consumeAction('grabD')) state.queuedActs.push({ k: 'grabD' });
+      if (input.consumeAction('grabU')) state.queuedActs.push({ k: 'grabU' });
+      if (input.consumeAction('pickup')) state.queuedActs.push({ k: 'grabD' });
+      if (input.consumeAction('throw')) state.queuedActs.push({ k: 'grabD' });
       if (input.consumeAction('attack')) state.queuedActs.push({ k: 'attack' });
       if (input.consumeAction('dodge')) {
         let rx = input.moveX;
@@ -1616,6 +1646,7 @@ export function createNet(ctx) {
         const pkt = {
           mx: +wdx.toFixed(2), mz: +wdz.toFixed(2),
           ax: +basis.fx.toFixed(2), az: +basis.fz.toFixed(2),
+          gh: !!(input.held && input.held.grab),
           acts: state.queuedActs.splice(0),
         };
         if (state.wsReady) sendWs({ t: 'i', d: pkt });

@@ -10,8 +10,8 @@ const easeInOutQuad = (t) => {
 
 // 球形翻滚姿态参数（fighters.js 的位移阶段与这里共用同一套时间轴）
 export const ROLL_TUNING = {
-  pivotY: 0.72,     // 绕身体重心（离地 0.72m）旋转，不再绕脚底转 → 不会钻到土里
-  scale: 0.64,      // 缩成一团：整体缩到 64%，像一颗黏土球
+  pivotY: 0.76,     // 绕身体重心（离地 0.76m）旋转，不再绕脚底转 → 不会钻到土里
+  scale: 0.86,      // 缩成一团：整体缩到 86%，放大到接近真实身体大小的黏土球（之前 0.64 太小）
   tuckTime: 0.075,  // 收身时间
   standTime: 0.17,  // 起身时间
   turns: 3,         // 滚 3 整圈
@@ -246,14 +246,14 @@ export function updatePose(fighter, dt, speed) {
   root.rotation.z = 0;
 
   const rollWrap = root.userData && root.userData.rollWrap;
-  if (rollWrap && fighter.action !== 'dodge') {
+  if (rollWrap && fighter.action !== 'dodge' && fighter.action !== 'slideball') {
     rollWrap.position.set(0, 0, 0);
     rollWrap.rotation.set(0, 0, 0);
     rollWrap.scale.set(1, 1, 1);
   }
 
   // 2. Base walk/idle cycle from the asset itself
-  const effectiveSpeed = fighter.action === 'dodge' ? 0 : speed;
+  const effectiveSpeed = (fighter.action === 'dodge' || fighter.action === 'slideball' || fighter.carriedBy) ? 0 : speed;
   root.userData.tick?.(dt, effectiveSpeed);
 
   // 3. One-leg hop & clay limp overlay
@@ -282,9 +282,10 @@ export function updatePose(fighter, dt, speed) {
     }
   }
 
-  // 4. Held item carry pose (when holding a rock or classroom chair)
+  // 4. Held item carry pose (when holding a rock / chair / potted plant / cactus)
   if (fighter.heldPickup && fighter.action === 'none') {
     const isChair = fighter.heldPickup.kind === 'chair';
+    const isCactus = fighter.heldPickup.kind === 'cactus';
     if (isChair && rig.armsLeft === 2) {
       if (hasJoint(rig, 'armL')) j.armL.rotation.set(-1.15, -0.25, 0.35);
       if (hasJoint(rig, 'armR')) j.armR.rotation.set(-1.15, 0.25, -0.35);
@@ -296,6 +297,22 @@ export function updatePose(fighter, dt, speed) {
       if (hasJoint(rig, 'arm' + side)) j['arm' + side].rotation.set(-1.05, 0, s * 0.25);
       if (hasJoint(rig, 'forearm' + side)) j['forearm' + side].rotation.set(-0.65, 0, 0);
     }
+  }
+
+  // 4b. 被小朋友举在手里：四肢乱蹬、身体倾斜
+  if (fighter.carriedBy || fighter.netCarried) {
+    const w = Math.sin((fighter.carriedWiggle = (fighter.carriedWiggle || 0) + dt * 16)) * 0.55;
+    if (hasJoint(rig, 'armL')) j.armL.rotation.set(-0.6 + w, 0, 0.9 + w * 0.5);
+    if (hasJoint(rig, 'armR')) j.armR.rotation.set(-0.6 - w, 0, -0.9 + w * 0.5);
+    if (hasJoint(rig, 'legL')) j.legL.rotation.set(w, 0, 0.2);
+    if (hasJoint(rig, 'legR')) j.legR.rotation.set(-w, 0, -0.2);
+    if (hasJoint(rig, 'torso')) j.torso.rotation.x = 0.25;
+  } else if (fighter.carryingKid && fighter.action === 'none') {
+    // 双手举着小朋友：两臂向前伸
+    if (hasJoint(rig, 'armL')) j.armL.rotation.set(-1.5, 0, 0.3);
+    if (hasJoint(rig, 'armR')) j.armR.rotation.set(-1.5, 0, -0.3);
+    if (hasJoint(rig, 'forearmL')) j.forearmL.rotation.set(-0.45, 0, 0);
+    if (hasJoint(rig, 'forearmR')) j.forearmR.rotation.set(-0.45, 0, 0);
   }
 
   // 5. Action move overlays (wind-up -> strike -> recovery, eased)
@@ -422,6 +439,28 @@ export function updatePose(fighter, dt, speed) {
       if (hasJoint(rig, 'footL')) j.footL.rotation.set(0.45 * k, 0, 0);
       if (hasJoint(rig, 'footR')) j.footR.rotation.set(0.45 * k, 0, 0);
     }
+  } else if (fighter.action === 'slideball') {
+    // —— 滑滑梯炮弹：缩成一颗黏土球高速滚动冲出去 ——
+    const t = fighter.actionTime;
+    const s = 0.84;
+    const angle = t * 15.5;
+    if (rollWrap) {
+      rollWrap.rotation.set(angle, 0, 0);
+      rollWrap.scale.set(s, s, s);
+      const cy = 0.76;
+      const c = Math.cos(angle), sn = Math.sin(angle);
+      rollWrap.position.set(0, cy - s * cy * c, -s * cy * sn);
+    }
+    if (hasJoint(rig, 'torso')) j.torso.rotation.x += 1.0;
+    if (hasJoint(rig, 'head')) j.head.rotation.x += 0.8;
+    if (hasJoint(rig, 'armL')) j.armL.rotation.set(-1.45, 0, 0.5);
+    if (hasJoint(rig, 'armR')) j.armR.rotation.set(-1.45, 0, -0.5);
+    if (hasJoint(rig, 'forearmL')) j.forearmL.rotation.set(-1.35, 0, 0);
+    if (hasJoint(rig, 'forearmR')) j.forearmR.rotation.set(-1.35, 0, 0);
+    if (hasJoint(rig, 'legL')) j.legL.rotation.set(-2.0, 0, 0.06);
+    if (hasJoint(rig, 'legR')) j.legR.rotation.set(-2.0, 0, -0.06);
+    if (hasJoint(rig, 'shinL')) j.shinL.rotation.set(2.2, 0, 0);
+    if (hasJoint(rig, 'shinR')) j.shinR.rotation.set(2.2, 0, 0);
   } else if (fighter.action === 'hit') {
     // Comical knockback recoil
     const recoil = Math.sin(u * Math.PI);

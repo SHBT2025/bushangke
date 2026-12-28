@@ -84,6 +84,8 @@ export function createMatch(ctx) {
     if (ctx.effects) ctx.effects.reset();
     if (ctx.world) ctx.world.resetPickups();
     if (ctx.hazards) ctx.hazards.reset();
+    if (ctx.rotary) ctx.rotary.reset();
+    if (ctx.teacher) ctx.teacher.reset();
     if (ctx.fighters) ctx.fighters.reset();
 
     updateRingVisual(ctx.state.ringRadius);
@@ -140,6 +142,8 @@ export function createMatch(ctx) {
     if (ctx.effects) ctx.effects.reset();
     if (ctx.world) ctx.world.resetPickups();
     if (ctx.hazards) ctx.hazards.reset();
+    if (ctx.rotary) ctx.rotary.reset();
+    if (ctx.teacher) ctx.teacher.reset();
     if (ctx.fighters) ctx.fighters.reset();
     updateRingVisual(ctx.state.ringRadius);
     if (ctx.hud) ctx.hud.setVisible(false);

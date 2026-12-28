@@ -231,6 +231,35 @@ export function createAudio(ctx) {
         noise(0.18, 1200, 1.1, 0.3 * v);
         tone(240, 85, 0.15, 'square', 0.16 * v);
         break;
+      case 'grab':
+        // 一把抓住：短促的“啵”+ 布料摩擦
+        tone(320 * pitch, 520 * pitch, 0.08, 'triangle', 0.24 * v);
+        noise(0.06, 900, 2.0, 0.16 * v);
+        break;
+      case 'struggle':
+        // 被举起来乱蹬乱扭
+        tone(380 * pitch, 300 * pitch, 0.1, 'triangle', 0.16 * v);
+        noise(0.05, 1300, 2.2, 0.12 * v);
+        break;
+      case 'spin':
+        // 飞碟转椅：呼呼的旋转声
+        noise(0.32, 520 * pitch, 0.9, 0.22 * v);
+        tone(150 * pitch, 300 * pitch, 0.26, 'sine', 0.14 * v);
+        break;
+      case 'teacherHorn':
+        // 胖老师冲进来：低沉凶巴巴的“呜——”+ 重重的脚步声
+        tone(150, 110, 0.55, 'sawtooth', 0.2 * v);
+        tone(190, 120, 0.5, 'square', 0.1 * v, 0.05);
+        tone(90, 60, 0.3, 'sine', 0.3 * v, 0.2);
+        noise(0.22, 240, 1.0, 0.28 * v, 0.2);
+        tone(80, 55, 0.28, 'sine', 0.26 * v, 0.55);
+        break;
+      case 'boom':
+        // 炮弹撞人：低沉的一声闷响
+        tone(120, 45, 0.3, 'sine', 0.42 * v);
+        tone(240, 90, 0.16, 'square', 0.16 * v);
+        noise(0.2, 380, 0.9, 0.3 * v);
+        break;
       default:
         break;
     }

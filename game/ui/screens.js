@@ -305,7 +305,7 @@ export function createScreens(ctx) {
       <div class="cg-key-item"><span class="cg-keycap">WASD</span><span>${t('ctrl.wasd')}</span></div>
       <div class="cg-key-item"><span class="cg-keycap">Shift+WASD</span><span>${t('ctrl.roll')}</span></div>
       <div class="cg-key-item"><span class="cg-keycap">L / R Click</span><span>${t('ctrl.click')}</span></div>
-      <div class="cg-key-item"><span class="cg-keycap">E / Space</span><span>${t('ctrl.esp')}</span></div>
+      <div class="cg-key-item"><span class="cg-keycap">R Click / Space</span><span>${t('ctrl.esp')}</span></div>
     `;
   }
 

@@ -9,8 +9,11 @@ import { createWorld } from './systems/world.js';
 import { createHazards } from './systems/hazards.js';
 import { createFighters } from './systems/fighters.js';
 import { createMatch } from './systems/match.js';
+import { createRotary } from './systems/rotary.js';
+import { createTeacher } from './systems/teacher.js';
 import { createHud } from './ui/hud.js';
 import { createScreens } from './ui/screens.js';
+import { createTouchUI } from './ui/touch.js';
 import { createNet } from './net/net.js';
 import { t } from './i18n.js';
 
@@ -68,6 +71,8 @@ const input = {
   hasDodgeDir: false,
   lookDx: 0,
   lookDy: 0,
+  // 按住状态：held.grab = 右键/抓取按钮按住不放（抓秋千、飞碟转椅上死死抓住扶手）
+  held: { grab: false },
   move(x, y) {
     touchMoveX = Number.isFinite(x) ? x : 0;
     touchMoveY = Number.isFinite(y) ? y : 0;
@@ -79,6 +84,8 @@ const input = {
   action(name, down) {
     if (down) {
       if (name === 'dodge') input.hasDodgeDir = false;
+      actionEdges.add(name);
+    } else if (name === 'grabU') {
       actionEdges.add(name);
     }
   },
@@ -128,12 +135,16 @@ ctx.look = setupLook(ctx);
 ctx.effects = createEffects(ctx);
 ctx.world = createWorld(ctx);
 ctx.hazards = createHazards(ctx);
+ctx.rotary = createRotary(ctx);
+ctx.teacher = createTeacher(ctx);
 ctx.fighters = createFighters(ctx);
 ctx.hud = createHud(ctx);
 ctx.screens = createScreens(ctx);
 ctx.match = createMatch(ctx);
 ctx.hazards.bindFromWorld();
+ctx.rotary.bindFromWorld();
 ctx.net = createNet(ctx);
+ctx.touchUI = createTouchUI(ctx);
 // 本地调试句柄（浏览器控制台可用 window.__GAME 查看状态）
 window.__GAME = ctx;
 window.__NET = ctx.net;
@@ -141,9 +152,12 @@ window.__NET = ctx.net;
 function start() {
   if (ctx.net && ctx.net.beforeSingleStart) ctx.net.beforeSingleStart();
   actionEdges.clear();
+  input.held.grab = false;
   input.hasDodgeDir = false;
   input.dodgeDirX = 0;
   input.dodgeDirY = 0;
+  if (ctx.fighters && ctx.fighters.clearMatchLabels) ctx.fighters.clearMatchLabels();
+  if (ctx.teacher) ctx.teacher.reset();
   ctx.match.startRun();
   if (ctx.net && ctx.net.afterSingleStart) ctx.net.afterSingleStart();
 }
@@ -213,12 +227,12 @@ window.addEventListener('keydown', (e) => {
       input.hasDodgeDir = false;
     }
     actionEdges.add('dodge');
-  } else if (e.code === 'KeyE') {
-    actionEdges.add('pickup');
   } else if (e.code === 'KeyF' || e.code === 'KeyJ') {
     actionEdges.add('attack');
   } else if (e.code === 'KeyQ' || e.code === 'KeyK') {
-    actionEdges.add('throw');
+    // 旧版 Q/K 投掷键已并入右键：保留一个快捷键给不方便用鼠标右键的玩家
+    actionEdges.add('grabD');
+    actionEdges.add('grabU');
   }
 });
 
@@ -228,13 +242,16 @@ window.addEventListener('keyup', (e) => {
 
 window.addEventListener('blur', () => {
   keysDown.clear();
+  if (input.held.grab) { input.held.grab = false; actionEdges.add('grabU'); }
 });
 
 renderer.domElement.addEventListener('contextmenu', (e) => e.preventDefault());
 
 renderer.domElement.addEventListener('mousedown', (e) => {
+  // 触屏操作模式下忽略模拟出来的鼠标事件
+  if (ctx.touchUI && ctx.touchUI.usingTouch && ctx.touchUI.usingTouch() && e.pointerType !== 'mouse' && e.sourceCapabilities && e.sourceCapabilities.firesTouchEvents) return;
   if (ctx.state.phase === 'title') {
-    start();
+    if (e.button === 0) start();
     return;
   }
   if (ctx.state.phase !== 'playing') return;
@@ -245,7 +262,9 @@ renderer.domElement.addEventListener('mousedown', (e) => {
       try { renderer.domElement.requestPointerLock(); } catch (_) {}
     }
   } else if (e.button === 2) {
-    actionEdges.add('throw');
+    // 右键：按一下 = 抓取 / 投掷 / 抓器械；按住 = 抓住秋千加力、在飞碟转椅上死死抓住扶手
+    input.held.grab = true;
+    actionEdges.add('grabD');
     isRightDragging = true;
     lastMouseX = e.clientX;
     lastMouseY = e.clientY;
@@ -253,7 +272,13 @@ renderer.domElement.addEventListener('mousedown', (e) => {
 });
 
 window.addEventListener('mouseup', (e) => {
-  if (e.button === 2) isRightDragging = false;
+  if (e.button === 2) {
+    isRightDragging = false;
+    if (input.held.grab) {
+      input.held.grab = false;
+      actionEdges.add('grabU');
+    }
+  }
 });
 
 window.addEventListener('mousemove', (e) => {
@@ -309,6 +334,42 @@ if (TEST_MODE) {
       if (Number.isFinite(d.y)) ctx.player.position.y = d.y;
       if (typeof d.yaw === 'number') ctx.player.rotation.y = d.yaw;
     }
+    // 自动化测试用指令（仅 ?test=1 生效，对正常游戏无任何影响）
+    if (d.cmd === 'tpMe' && ctx.fighters) {
+      const p = ctx.fighters.getPlayer();
+      if (p) { p.root.position.x = d.x; p.root.position.z = d.z; p.vx = p.vz = 0; }
+    }
+    if (d.cmd === 'bell' && ctx.world && ctx.world.pullBell) ctx.world.pullBell();
+    if (d.cmd === 'teacher' && ctx.teacher) ctx.teacher.forceChase();
+    if (d.cmd === 'grabD') { ctx.input.held.grab = true; ctx.input.action('grabD', true); }
+    if (d.cmd === 'grabU') { ctx.input.held.grab = false; ctx.input.action('grabU', false); }
+    if (d.cmd === 'attack') ctx.input.action('attack', true);
+    if (d.cmd === 'finishMP' && ctx.net && ctx.net.hostFinishMatch) ctx.net.hostFinishMatch();
+    if (d.cmd === 'rotaryKick' && ctx.rotary && ctx.fighters) ctx.rotary.tryKick(ctx.fighters.getPlayer());
+    if (d.cmd === 'tpSlideApproach' && ctx.fighters && ctx.world) {
+      const me = ctx.fighters.getPlayer();
+      const slides = ctx.world.getManifest().slides || [];
+      const root = slides[1] || slides[0];
+      const api = root && root.userData.interactions;
+      if (me && root && api && api.climb && api.climb.approach) {
+        root.updateWorldMatrix(true, false);
+        const v = api.climb.approach.clone();
+        root.localToWorld(v);
+        me.root.position.x = v.x; me.root.position.z = v.z; me.vx = me.vz = 0;
+      }
+    }
+    if (d.cmd === 'tpNextToRival' && ctx.fighters) {
+      const me = ctx.fighters.getPlayer();
+      const all = ctx.fighters.getAll();
+      let best = null, bd = 1e9;
+      for (const o of all) {
+        if (o === me || !o.alive || o.carriedBy) continue;
+        const dd = Math.hypot(o.root.position.x - me.root.position.x, o.root.position.z - me.root.position.z);
+        if (dd < bd) { bd = dd; best = o; }
+      }
+      if (best) { me.root.position.x = best.root.position.x - 0.9; me.root.position.z = best.root.position.z; me.vx = me.vz = 0; }
+    }
+    if (d.cmd === 'rotaryInfo') { /* 由 getDebug 读取 */ }
   });
 }
 
@@ -336,8 +397,12 @@ function loop(now) {
   ctx.world.update(dt);
   ctx.hazards.update(dt);
   ctx.fighters.update(dt);
+  const clientView = !!(ctx.net && ctx.net.isClientView && ctx.net.isClientView());
+  if (ctx.rotary) ctx.rotary.update(dt, clientView ? null : ctx.fighters.getAll());
+  if (ctx.teacher && !clientView && ctx.state.phase === 'playing') ctx.teacher.update(dt);
   ctx.match.update(dt);
   if (ctx.net) ctx.net.update(dt);
+  if (ctx.touchUI) ctx.touchUI.update(dt);
   ctx.effects.update(dt);
   ctx.hud.update(dt);
   ctx.screens.update(dt);

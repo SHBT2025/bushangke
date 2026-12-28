@@ -468,8 +468,8 @@ function finishMatch(room, hostResult) {
     if (!seen.has(p.slot)) cleaned.push({ slot: p.slot, place: ++tail, kos: 0 });
   }
   cleaned.sort((a, b) => a.place - b.place || a.slot - b.slot);
-  // 修正并列/断号，保证名次从 1 连续
-  cleaned.forEach((c, i) => { c.place = i + 1; });
+  // 注意：place 是全场总名次（含 NPC 在内 1~20）。如果第 1 名是 NPC，人类参赛者里名次最靠前的也不是第一名，
+  // 不能重新连续编号，也不能算「第一名」。只有真正 place === 1 的人类才 +1 胜场。
 
   const durationMs = Math.max(0, Date.now() - match.startedAt);
   const ranking = [];
@@ -501,11 +501,14 @@ function finishMatch(room, hostResult) {
       counted: !!(user && rt.members.has(p.uid)),
     });
   }
+  const overallWinner = ranking[0];
+  const winnerIsNpc = !overallWinner || overallWinner.place !== 1;
   const finalResult = {
     roomId: room.id,
     endedAt: Date.now(),
     durationMs,
-    winnerName: ranking[0] ? ranking[0].name : '',
+    winnerName: winnerIsNpc ? '' : overallWinner.name,
+    winnerIsNpc,
     ranking,
   };
   rt.lastResult = finalResult;
@@ -523,7 +526,7 @@ function finishMatch(room, hostResult) {
     if (w.ws && w.ws.readyState === 1) { try { w.ws.send(payload); } catch (_) {} }
   }
   broadcastRoom(room);
-  console.log(`[match] room=${room.id} end winner=${finalResult.winnerName} players=${ranking.length} dur=${(durationMs / 1000).toFixed(1)}s`);
+  console.log(`[match] room=${room.id} end winner=${finalResult.winnerIsNpc ? 'NPC' : finalResult.winnerName} players=${ranking.length} dur=${(durationMs / 1000).toFixed(1)}s`);
 }
 
 // 倒计时全局 ticker
