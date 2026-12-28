@@ -382,6 +382,15 @@ export function makeRustedSwingSet() {
     const tangent = vec(0, Math.sin(seat.angle), Math.cos(seat.angle)).transformDirection(root.matrixWorld);
     return pump(index, tangent.dot(impulse) * 0.31);
   }
+  function setAngle(index, angle, rate = 0) {
+    const seat = seatAt(index);
+    if (!seat || !Number.isFinite(angle)) return false;
+    seat.angle = clamp(angle, -maxAngle * 0.94, maxAngle * 0.94);
+    seat.previous = seat.angle;
+    seat.rate = Number.isFinite(rate) ? clamp(rate, -maxRate, maxRate) : 0;
+    seat.pivot.rotation.x = -seat.angle;
+    return true;
+  }
   function reset() {
     for (const seat of seats) {
       seat.angle = seat.previous = seat.restAngle;
@@ -422,7 +431,7 @@ export function makeRustedSwingSet() {
     tick,
     getSeatState
   };
-  root.userData.interactions = { trigger, pump, hit, reset, getSeatState };
+  root.userData.interactions = { trigger, pump, hit, reset, getSeatState, setAngle };
   return root;
 }
 // ===== END ASSET =====

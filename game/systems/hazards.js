@@ -191,7 +191,7 @@ export function createHazards(ctx) {
         }
       }
     }
-    // 2) 秋千：靠近任意一个座位 → 抓住，按住右键一直给它加力，松手时甩出去
+    // 2) 秋千：靠近任意一个座位 → 按住右键抓住；人往后退把秋千拖起来，松手秋千就冲出去撞人
     for (const sw of swings) {
       const api = sw.root.userData.interactions;
       if (!api || !api.getSeatState) continue;
@@ -205,8 +205,24 @@ export function createHazards(ctx) {
         if (d < bd && dy < 2.2) { bd = d; best = i; }
       }
       if (best >= 0) {
+        sw.root.updateWorldMatrix(true, false);
+        // 座位静止时的中心（秋千架正下方一排，x 方向 3 个座位，间距 2.43）
+        tmpWorld.set((best - 1) * 2.43, 0, 0).applyMatrix4(sw.root.matrixWorld);
+        const restX = tmpWorld.x;
+        const restZ = tmpWorld.z;
+        const axis = new Engine.Vector3(0, 0, 1).transformDirection(sw.root.matrixWorld);
+        const dx = p.x - restX;
+        const dz = p.z - restZ;
+        const d = Math.hypot(dx, dz);
+        let hx = d > 0.15 ? dx / d : Math.sin(fighter.facing);
+        let hz = d > 0.15 ? dz / d : Math.cos(fighter.facing);
+        // 让拖动方向与秋千摆动平面（局部 +Z / -Z）对齐
+        const sign = (hx * axis.x + hz * axis.z) >= 0 ? 1 : -1;
+        hx = axis.x * sign;
+        hz = axis.z * sign;
+        const baseOffset = Math.max(0.3, dx * hx + dz * hz);
         if (ctx.audio) ctx.audio.play('swing', { pos: p, vol: 0.55 });
-        return { type: 'swing', sw, seat: best, pumpT: 0 };
+        return { type: 'swing', sw, seat: best, sign, restX, restZ, hx, hz, baseOffset, pull: 0, creakT: 0 };
       }
     }
     // 3) 铜铃：站在铃铛台边右键拉一下铃绳 → 叮！
@@ -222,27 +238,43 @@ export function createHazards(ctx) {
     return null;
   }
 
-  // 按住右键抓秋千时每帧调用；释放时 release=true 甩一把大的
+  // 按住右键抓秋千时每帧调用：玩家往后退 → 把秋千往后拖起来；松手 → 秋千朝反方向冲出去撞人
   function driveHeldMachine(hm, fighter, dt, release) {
     if (!hm || hm.type !== 'swing') return;
     const api = hm.sw && hm.sw.root.userData.interactions;
     if (!api) return;
     const st = api.getSeatState ? api.getSeatState(hm.seat) : null;
     if (!st) return;
-    const fx = Math.sin(fighter.facing);
-    const fz = Math.cos(fighter.facing);
     if (release) {
-      tmpVel.set(fx, 0, fz).multiplyScalar(14.5);
-      api.hit?.(hm.seat, tmpVel);
-      if (ctx.audio) ctx.audio.play('swing', { pos: st.center, vol: 0.9 });
+      const pullUsed = hm.pull || 0;
+      const curAngle = st.angle || 0;
+      const dirSign = Math.sign(curAngle) || hm.sign || 1;
+      const launch = pullUsed > 0.12 ? 3.15 + 0.35 * Math.min(1, pullUsed / 3.0) : 1.0;
+      if (api.setAngle) {
+        api.setAngle(hm.seat, curAngle, -dirSign * launch);
+      } else {
+        tmpVel.set(-hm.hx, 0, -hm.hz).multiplyScalar(14.5);
+        api.hit?.(hm.seat, tmpVel);
+      }
+      // 松手的人自己短时间内不会被刚放开的秋千打到
+      if (hm.sw && hm.sw.cooldowns) hm.sw.cooldowns.set(fighter, 0.9);
+      if (ctx.audio) ctx.audio.play('swing', { pos: st.center, vol: 0.95 });
       if (ctx.effects) ctx.effects.puffDust(st.center, 1.0, 3);
       return;
     }
-    hm.pumpT = (hm.pumpT || 0) + dt;
-    if (hm.pumpT >= 0.085) {
-      hm.pumpT = 0;
-      tmpVel.set(fx, 0, fz).multiplyScalar(6.8);
-      api.hit?.(hm.seat, tmpVel);
+    // 玩家相对秋千静止位置的偏移（沿拖动方向）：越往后退，拖得越高
+    const p = fighter.root.position;
+    const off = (p.x - hm.restX) * hm.hx + (p.z - hm.restZ) * hm.hz;
+    const pull = Math.max(0, Math.min(3.0, off - hm.baseOffset));
+    hm.pull = pull;
+    const targetAngle = hm.sign * (pull / 3.29); // 摆长 ≈ 3.29
+    const cur = st.angle || 0;
+    const next = cur + (targetAngle - cur) * Math.min(1, (dt || 0.016) * 18);
+    if (api.setAngle) api.setAngle(hm.seat, next, 0);
+    hm.creakT = (hm.creakT || 0) - (dt || 0);
+    if (pull > 0.4 && hm.creakT <= 0) {
+      hm.creakT = 0.5;
+      if (ctx.audio) ctx.audio.play('swing', { pos: st.center, vol: 0.22 });
     }
   }
 
@@ -278,6 +310,8 @@ export function createHazards(ctx) {
 
         for (const f of allFighters) {
           if (!f.alive || sw.cooldowns.has(f) || f.carriedBy) continue;
+          // 正抓着这个座位拖秋千的人不会被自己手里的秋千打到
+          if (f.holdingMachine && f.holdingMachine.type === 'swing' && f.holdingMachine.sw === sw && f.holdingMachine.seat === i) continue;
           const fx = f.root.position.x;
           const fy = f.root.position.y + 0.95;
           const fz = f.root.position.z;
@@ -550,5 +584,12 @@ export function createHazards(ctx) {
     triggerSeesaw,
     reset,
     update,
+    // 调试/自动化测试：读取中间那个秋千座位的摆角与速度
+    getSwingDebug() {
+      const sw = swings[0];
+      const api = sw && sw.root.userData.interactions;
+      const st = api && api.getSeatState ? api.getSeatState(1) : null;
+      return st ? { angle: +st.angle.toFixed(2), speed: +st.velocity.length().toFixed(2), dangerous: !!st.dangerous } : null;
+    },
   };
 }

@@ -63,17 +63,18 @@ export function createFighters(ctx) {
   scene.add(pickupRing);
 
   // ---- 联机头顶名字标签：人类玩家显示用户名，NPC 显示「人工智能」----
+  // 简洁样式：透明背景的小号纯文字（玩家暖黄色，人工智能白色），不加黑底框/描边
   function drawLabel(f) {
     if (!f.labelSprite) {
       const canvas = document.createElement('canvas');
       canvas.width = 256;
-      canvas.height = 72;
+      canvas.height = 64;
       const tex = new Engine.CanvasTexture(canvas);
       tex.colorSpace = Engine.SRGBColorSpace;
       const mat = new Engine.SpriteMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false });
       const spr = new Engine.Sprite(mat);
-      spr.scale.set(1.85, 0.52, 1);
-      spr.position.y = 2.32;
+      spr.scale.set(1.35, 0.34, 1);
+      spr.position.y = 2.2;
       spr.renderOrder = 999;
       spr.visible = false;
       f.root.add(spr);
@@ -82,23 +83,13 @@ export function createFighters(ctx) {
       f.labelTex = tex;
     }
     const g = f.labelCanvas.getContext('2d');
-    g.clearRect(0, 0, 256, 72);
+    g.clearRect(0, 0, 256, 64);
     const txt = f.labelText || '';
-    g.font = 'bold 32px "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif';
-    const tw = Math.min(216, g.measureText(txt).width);
-    const w = Math.min(248, tw + 34);
-    const x = (256 - w) / 2;
-    g.fillStyle = 'rgba(28,22,16,0.78)';
-    g.beginPath();
-    if (g.roundRect) g.roundRect(x, 10, w, 52, 16); else g.rect(x, 10, w, 52);
-    g.fill();
-    g.strokeStyle = 'rgba(255,222,122,0.92)';
-    g.lineWidth = 3;
-    g.stroke();
-    g.fillStyle = '#fff6df';
+    g.font = '600 30px "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif';
     g.textAlign = 'center';
     g.textBaseline = 'middle';
-    g.fillText(txt, 128, 37, 220);
+    g.fillStyle = f.labelRaw === '__NPC__' ? '#ffffff' : '#ffe066';
+    g.fillText(txt, 128, 33, 240);
     f.labelTex.needsUpdate = true;
   }
 
@@ -108,11 +99,12 @@ export function createFighters(ctx) {
     for (let i = 0; i < fighters.length; i++) {
       const f = fighters[i];
       const raw = raws[i] ? String(raws[i]) : '';
-      if (raw === (f.labelRaw || '')) continue;
+      const text = raw === '__NPC__' ? t('npc.name') : raw;
+      if (raw === (f.labelRaw || '') && text === (f.labelText || '')) continue;
       f.labelRaw = raw;
-      f.labelText = raw === '__NPC__' ? t('npc.name') : raw;
-      f.name = f.labelText;
-      if (f.labelText) drawLabel(f);
+      f.labelText = text;
+      f.name = text;
+      if (text) drawLabel(f);
     }
   }
   function clearMatchLabels() {
@@ -302,6 +294,7 @@ export function createFighters(ctx) {
       f.netHold = false;
       removeMover(f.root);
       addMover(f.root, config.fighters.radius, f.id);
+      f._moverOff = false;
       f.rig.reset();
       f.alive = true;
       f.vx = f.vy = f.vz = 0;
@@ -543,9 +536,26 @@ export function createFighters(ctx) {
     return best;
   }
 
+  // 被举起 / 被老师夹着的小朋友暂时撤掉碰撞体：否则碰撞会把举起者一路推着跑（“被带走”的根源）
+  function setFighterMover(f, on) {
+    if (!f || !f.root) return;
+    if (on) {
+      if (!f._moverOff) return;
+      if (!f.alive) return;
+      removeMover(f.root);
+      addMover(f.root, config.fighters.radius, f.id);
+      f._moverOff = false;
+    } else {
+      if (f._moverOff) return;
+      removeMover(f.root);
+      f._moverOff = true;
+    }
+  }
+
   function grabKid(f, kid) {
     if (!f.alive || f.carryingKid || f.heldPickup || f.rig.armsLeft < 2) return false;
     if (f.holdingMachine) releaseMachine(f, false);
+    setFighterMover(kid, false);
     f.carryingKid = kid;
     kid.carriedBy = f;
     kid.grabbedBy = f;
@@ -567,6 +577,7 @@ export function createFighters(ctx) {
   function dropKid(f, throwIt, aimDir = null) {
     const kid = f.carryingKid;
     if (!kid) return false;
+    setFighterMover(kid, true);
     f.carryingKid = null;
     kid.carriedBy = null;
     kid.grabbedBy = null;
@@ -1493,7 +1504,11 @@ export function createFighters(ctx) {
       f.root.position.z += f.vz * dt;
 
       // Vertical physics (seesaw launches, slide exits, hops)
-      const groundY = floorTopAt(f.root.position.x, f.root.position.z);
+      // 飞碟转椅的圆盘是一个有高度的实体台面：走到边缘自动踏上盘面，不会再嵌进去
+      const floorY = floorTopAt(f.root.position.x, f.root.position.z);
+      const discY = ctx.rotary && typeof ctx.rotary.supportHeightAt === 'function'
+        ? ctx.rotary.supportHeightAt(f.root.position.x, f.root.position.z, f) : null;
+      const groundY = discY != null && discY > floorY ? discY : floorY;
       if (f.airborne || f.root.position.y > groundY + 0.04) {
         f.vy -= config.fighters.gravity * dt;
         f.root.position.y += f.vy * dt;
@@ -1522,7 +1537,7 @@ export function createFighters(ctx) {
           }
         }
       } else {
-        keepOnFloor(f.root, f.hopLift || 0);
+        f.root.position.y = groundY + (f.hopLift || 0);
       }
 
       // Platform solid + wall + mover collision
@@ -2051,9 +2066,13 @@ export function createFighters(ctx) {
         gripDisc: !!p.gripDisc,
         air: !!p.airborne,
         escape: +(p.escapeProg || 0).toFixed(2),
+        vx: +p.vx.toFixed(2),
+        vz: +p.vz.toFixed(2),
+        kid: p.carryingKid ? { x: +p.carryingKid.root.position.x.toFixed(2), z: +p.carryingKid.root.position.z.toFixed(2) } : null,
       } : null,
       teacher: ctx.teacher ? { on: ctx.teacher.isActive(), st: ctx.teacher.getState() } : null,
       rotary: ctx.rotary ? +ctx.rotary.getOmega().toFixed(2) : 0,
+      swing: ctx.hazards && typeof ctx.hazards.getSwingDebug === 'function' ? ctx.hazards.getSwingDebug() : null,
       rivals: fighters.filter((f) => !f.isPlayer && f.alive).slice(0, 6).map((f) => ({
         x: +f.root.position.x.toFixed(1), z: +f.root.position.z.toFixed(1), a: f.action,
       })),
@@ -2088,6 +2107,16 @@ export function createFighters(ctx) {
     },
     clearRemoteInputs() {
       for (const f of fighters) f.netRemote = null;
+    },
+    // 胖老师夹走/放下小朋友时同步撤掉/恢复其碰撞体
+    setCarriedMover(f, on) {
+      setFighterMover(f, !!on);
+    },
+    // 仅 ?test=1 自动化测试用：无视距离直接抓起最近的一个小朋友
+    _testGrabNearest() {
+      if (!playerFighter) return false;
+      const k = findNearestKid(playerFighter, 999);
+      return k ? grabKid(playerFighter, k) : false;
     },
   };
 }

@@ -895,13 +895,13 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'POST' && pathname === '/api/register') {
         const body = await readBody(req);
         const username = String(body.username || '').trim();
-        const password = String(body.password || '');
-        const renamed = /^[A-Za-z0-9_\u4e00-\u9fa5]{2,16}$/;
+        const password = String(body.password || '').trim();
+        const renamed = /^[A-Za-z0-9_\u4e00-\u9fa5]{6,16}$/;
         if (!renamed.test(username)) {
-          return sendJsonRes(res, 400, { ok: false, code: 'bad_username', msg: '用户名需为 2-16 位中文/字母/数字/下划线' });
+          return sendJsonRes(res, 400, { ok: false, code: 'bad_username', msg: '用户名需为 6-16 位中文/字母/数字/下划线' });
         }
-        if (password.length < 2 || password.length > 64) {
-          return sendJsonRes(res, 400, { ok: false, code: 'bad_password', msg: '密码长度需为 2-64 位' });
+        if (password.length < 8 || password.length > 64) {
+          return sendJsonRes(res, 400, { ok: false, code: 'bad_password', msg: '密码长度需为 8-64 位（字母、数字、符号都可以）' });
         }
         if (findUserByName(username)) {
           return sendJsonRes(res, 409, { ok: false, code: 'name_taken', msg: '用户名已被注册' });
@@ -914,9 +914,10 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'POST' && pathname === '/api/login') {
         const body = await readBody(req);
         const username = String(body.username || '').trim();
-        const password = String(body.password || '');
+        const password = String(body.password || '').trim();
         const user = findUserByName(username);
-        if (!user || !verifyPassword(password, user)) {
+        const rawPassword = String(body.password || '');
+        if (!user || !(verifyPassword(password, user) || (rawPassword !== password && verifyPassword(rawPassword, user)))) {
           return sendJsonRes(res, 401, { ok: false, code: 'bad_login', msg: '用户名或密码错误' });
         }
         user.lastLogin = Date.now();

@@ -40,6 +40,19 @@ export function createRotary(ctx) {
   }
 
   // 外围右键推一把：按得越快加速越大
+  // 圆盘台面高度：站在盘面范围内的人由 stepFighter 把地面抬到盘面（走到边缘自动踏上去，不嵌进去）
+  function supportHeightAt(x, z, f) {
+    if (!root) return null;
+    if (f && (f.carriedBy || f.heldByTeacher || f.onSlide)) return null;
+    const dx = x - cx;
+    const dz = z - cz;
+    const dist = Math.hypot(dx, dz);
+    if (dist > R - 0.08) return null;
+    // 高速旋转时盘面不是“电梯”：被撞开后的冷却期内不能从侧面走进高速转盘
+    if (f && !f.onDisc && Math.abs(omega) > 2.7 && f.rotaryCd > 0) return null;
+    return cy + TOP_Y;
+  }
+
   function tryKick(fighter) {
     if (!root || !fighter || !fighter.alive) return false;
     const p = fighter.root.position;
@@ -102,15 +115,16 @@ export function createRotary(ctx) {
     for (const f of allFighters) {
       if (f.rotaryCd > 0) f.rotaryCd = Math.max(0, f.rotaryCd - dt);
       if (!f.alive) { f.onDisc = false; f.gripDisc = false; continue; }
-      if (f.grabbedBy || f.onSlide) { f.onDisc = false; f.gripDisc = false; continue; }
+      if (f.grabbedBy || f.carriedBy || f.heldByTeacher || f.onSlide) { f.onDisc = false; f.gripDisc = false; continue; }
       const p = f.root.position;
       const dx = p.x - cx;
       const dz = p.z - cz;
       const dist = Math.hypot(dx, dz);
-      const nearTop = Math.abs(p.y - cy) < 0.7;
+      const topY = cy + TOP_Y;
+      const nearTop = Math.abs(p.y - topY) < 0.45 || Math.abs(p.y - cy) < 0.45;
 
       if (f.onDisc) {
-        if (dist > R + 0.15 || !nearTop || f.airborne) {
+        if (dist > R - 0.02 || !nearTop || f.airborne) {
           f.onDisc = false;
           f.gripDisc = false;
           continue;
@@ -121,7 +135,7 @@ export function createRotary(ctx) {
           const rr = Math.min(1.5, dist);
           p.x = cx + Math.sin(a) * rr;
           p.z = cz + Math.cos(a) * rr;
-          p.y = cy + TOP_Y;
+          p.y = topY;
           f.facing += omega * dt;
           f.vx = 0;
           f.vz = 0;
@@ -130,19 +144,18 @@ export function createRotary(ctx) {
         } else if (Math.abs(omega) > 2.15) {
           fling(f, true);
         } else {
-          // 转得慢：只是跟着慢慢转，可以正常走下来
+          // 转得慢：站在台面上跟着慢慢转，可以正常走下来
           const a = Math.atan2(dx, dz) + omega * dt;
           p.x = cx + Math.sin(a) * dist;
           p.z = cz + Math.cos(a) * dist;
+          p.y = topY;
           f.facing += omega * dt;
         }
       } else {
-        const canStepOn = !f.airborne && !f.carriedBy && !f.onSlide && nearTop && f.rotaryCd <= 0;
-        if (canStepOn && dist < R - 0.12) {
-          f.onDisc = true;
-          f.gripDisc = false;
-        } else if (f.rotaryCd <= 0 && !f.airborne && !f.carriedBy && dist > R - 0.25 && dist < R + 0.55 && Math.abs(omega) > 2.7) {
-          // 走路撞上高速旋转的转椅：被弹飞 + 一点点伤害
+        const grounded = !f.airborne && !f.carriedBy && !f.heldByTeacher && !f.onSlide;
+        const rimBand = dist > R - 0.38 && dist < R + 0.55;
+        if (grounded && f.rotaryCd <= 0 && Math.abs(omega) > 2.7 && rimBand) {
+          // 走路撞上高速旋转的转椅侧面：被弹飞 + 一点点伤害
           f.rotaryCd = 0.95;
           const nx = dx / (dist || 1);
           const nz = dz / (dist || 1);
@@ -161,6 +174,17 @@ export function createRotary(ctx) {
             });
           }
           if (ctx.audio) ctx.audio.play('thwack', { pos: p, vol: 0.8 });
+        } else if (grounded && Math.abs(omega) > 2.7 && f.rotaryCd > 0 && dist < R + 0.08) {
+          // 被弹开后的冷却里，高速转盘侧壁是实体：不许穿进盘里
+          const nx = dx / (dist || 1);
+          const nz = dz / (dist || 1);
+          p.x = cx + nx * (R + 0.08);
+          p.z = cz + nz * (R + 0.08);
+        } else if (grounded && f.rotaryCd <= 0 && nearTop && dist < R - 0.08) {
+          // 走到圆盘边缘自动踏上盘面
+          f.onDisc = true;
+          f.gripDisc = false;
+          p.y = topY;
         }
       }
     }
@@ -179,6 +203,7 @@ export function createRotary(ctx) {
     reset,
     tryKick,
     update,
+    supportHeightAt,
     applyNetState,
     getOmega: () => omega,
     getAngle: () => angle,

@@ -345,6 +345,7 @@ if (TEST_MODE) {
     if (d.cmd === 'grabU') { ctx.input.held.grab = false; ctx.input.action('grabU', false); }
     if (d.cmd === 'attack') ctx.input.action('attack', true);
     if (d.cmd === 'finishMP' && ctx.net && ctx.net.hostFinishMatch) ctx.net.hostFinishMatch();
+    if (d.cmd === 'grabKidTest' && ctx.fighters && ctx.fighters._testGrabNearest) ctx.fighters._testGrabNearest();
     if (d.cmd === 'rotaryKick' && ctx.rotary && ctx.fighters) ctx.rotary.tryKick(ctx.fighters.getPlayer());
     if (d.cmd === 'tpSlideApproach' && ctx.fighters && ctx.world) {
       const me = ctx.fighters.getPlayer();

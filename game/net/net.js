@@ -1086,8 +1086,11 @@ export function createNet(ctx) {
       panel.innerHTML =
         '<h2>' + esc(t('auth.title')) + '</h2>' +
         '<p class="n-hint">' + esc(t('auth.hint')) + '</p>' +
-        '<input id="n-user" maxlength="16" autocomplete="username" placeholder="' + esc(t('auth.user')) + '">' +
-        '<input id="n-pass" type="password" maxlength="64" autocomplete="current-password" placeholder="' + esc(t('auth.pass')) + '">' +
+        '<input id="n-user" name="username" maxlength="16" autocomplete="username" autocapitalize="off" placeholder="' + esc(t('auth.user')) + '">' +
+        '<div style="display:flex;gap:8px;align-items:center">' +
+          '<input id="n-pass" name="password" type="password" maxlength="64" autocomplete="current-password" placeholder="' + esc(t('auth.pass')) + '" style="flex:1">' +
+          '<button class="n-btn small ghost" id="n-pass-eye" type="button" style="white-space:nowrap">' + esc(t('auth.showPass')) + '</button>' +
+        '</div>' +
         '<div id="n-auth-msg" class="n-msg' + (state.authMsgOk ? ' ok' : '') + '">' + esc(state.authMsg || '') + '</div>' +
         '<div class="n-btnrow">' +
           '<button class="n-btn primary" data-act="login" type="button">' + esc(t('auth.login')) + '</button>' +
@@ -1095,6 +1098,14 @@ export function createNet(ctx) {
         '</div>' +
         '<div class="n-btnrow"><button class="n-btn ghost" data-act="close" type="button">' + esc(t('lobby.back')) + '</button></div>';
       const pass = panel.querySelector('#n-pass');
+      const eye = panel.querySelector('#n-pass-eye');
+      if (eye && pass) {
+        eye.addEventListener('click', () => {
+          const show = pass.type === 'password';
+          pass.type = show ? 'text' : 'password';
+          eye.textContent = t(show ? 'auth.hidePass' : 'auth.showPass');
+        });
+      }
       if (pass) {
         pass.addEventListener('keydown', (e) => {
           if (e.key === 'Enter') { e.preventDefault(); doAuth('login'); }
@@ -1508,10 +1519,20 @@ export function createNet(ctx) {
     const uEl = panel.querySelector('#n-user');
     const pEl = panel.querySelector('#n-pass');
     const username = uEl ? uEl.value.trim() : '';
-    const password = pEl ? pEl.value : '';
+    const password = pEl ? pEl.value.trim() : '';
     if (!username || !password) {
       setAuthMsg(t(kind === 'login' ? 'err.bad_login' : 'err.bad_username'));
       return;
+    }
+    if (kind === 'register') {
+      if (!/^[A-Za-z0-9_\u4e00-\u9fa5]{6,16}$/.test(username)) {
+        setAuthMsg(t('err.bad_username'));
+        return;
+      }
+      if (password.length < 8 || password.length > 64) {
+        setAuthMsg(t('err.bad_password'));
+        return;
+      }
     }
     setAuthMsg(t('auth.connecting'), true);
     const r = await api('/api/' + kind, { method: 'POST', body: { username, password } });

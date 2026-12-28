@@ -127,8 +127,10 @@ export function createTeacher(ctx) {
   function reset() {
     root.visible = false;
     if (q.holding) {
-      q.holding.heldByTeacher = false;
-      q.holding.carriedBy = null;
+      const held = q.holding;
+      if (ctx.fighters && ctx.fighters.setCarriedMover) ctx.fighters.setCarriedMover(held, true);
+      held.heldByTeacher = false;
+      held.carriedBy = null;
       q.holding = null;
     }
     q.state = 'idle';
@@ -186,6 +188,7 @@ export function createTeacher(ctx) {
 
   function grab(f) {
     q.holding = f;
+    if (ctx.fighters && ctx.fighters.setCarriedMover) ctx.fighters.setCarriedMover(f, false);
     f.heldByTeacher = true;
     f.carriedBy = q; // 复用 carriedBy 标志：不能动、不被打
     f.vx = f.vz = f.vy = 0;
@@ -200,6 +203,7 @@ export function createTeacher(ctx) {
   function dropInside(cx) {
     const f = q.holding;
     if (!f) return;
+    if (ctx.fighters && ctx.fighters.setCarriedMover) ctx.fighters.setCarriedMover(f, true);
     f.heldByTeacher = false;
     f.carriedBy = null;
     f.root.position.set(cx, floorTopAt(cx, -28.9), -28.9);
@@ -279,7 +283,7 @@ export function createTeacher(ctx) {
       }
     } else if (q.state === 'carry') {
       const f = q.holding;
-      if (!f || !f.alive) { if (f) { f.heldByTeacher = false; f.carriedBy = null; } q.holding = null; q.state = 'leave'; return; }
+      if (!f || !f.alive) { if (f) { if (ctx.fighters && ctx.fighters.setCarriedMover) ctx.fighters.setCarriedMover(f, true); f.heldByTeacher = false; f.carriedBy = null; } q.holding = null; q.state = 'leave'; return; }
       const cx = q._roomX != null ? q._roomX : (q._roomX = pickRoom());
       // 先到教室门口外侧，再走进去
       if (!q._entered) {
