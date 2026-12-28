@@ -1,5 +1,6 @@
 // Chalkboard & clay paper-doll HUD for Clayground Brawl.
 // Responsive across desktop, portrait (down to 360px tall), and landscape touch frames.
+import { t } from '../i18n.js';
 
 // 纯净离线版：不加载任何外部字体/资源，全部使用系统自带字体
 
@@ -289,11 +290,11 @@ export function createHud(ctx) {
     <div id="cg-top-left" class="cg-board">
       <div class="cg-row">
         <div>
-          <div class="cg-label">Clay Kids Left</div>
+          <div class="cg-label">${t('hud.alive')}</div>
           <div class="cg-big-num" id="cg-alive">20 / 20</div>
         </div>
         <div style="text-align:right">
-          <div class="cg-label">KOs</div>
+          <div class="cg-label">${t('hud.kos')}</div>
           <div class="cg-big-num" id="cg-kos" style="color:#f4efe4">0</div>
         </div>
       </div>
@@ -303,7 +304,7 @@ export function createHud(ctx) {
             <span class="cg-bell-icon" id="cg-bell-icon" aria-hidden="true">
               <svg width="13" height="13" viewBox="0 0 16 16" style="display:block"><path d="M8 2a4.5 4.5 0 0 0-4.5 4.5v2.7L2 11.4v.8h12v-.8l-1.5-2.2V6.5A4.5 4.5 0 0 0 8 2z" fill="#e8b84b" stroke="#2c241d" stroke-width="1.2"/><circle cx="8" cy="13.8" r="1.4" fill="#d99530"/></svg>
             </span>
-            <span id="cg-phase-label">Open Recess</span>
+            <span id="cg-phase-label">${t('phase.0')}</span>
           </span>
           <span class="cg-sub-num" id="cg-clock">4:00</span>
         </div>
@@ -330,9 +331,9 @@ export function createHud(ctx) {
           <rect id="cg-part-legR" class="cg-limb" x="33.5" y="54" width="8.5" height="21" rx="4" fill="#d96b52"/>
         </svg>
         <div class="cg-doll-info">
-          <div class="cg-label">Clay Body</div>
-          <div id="cg-status-tag">All Limbs Intact</div>
-          <div id="cg-item-badge">Bare Hands</div>
+          <div class="cg-label">${t('hud.doll')}</div>
+          <div id="cg-status-tag">${t('hud.st.ok')}</div>
+          <div id="cg-item-badge">${t('hud.bare')}</div>
         </div>
       </div>
       <button id="cg-pause-btn" type="button" aria-label="Pause">❚❚</button>
@@ -453,17 +454,17 @@ export function createHud(ctx) {
     if (!ctx.config.touch || !ctx.input) return;
     const btns = [];
     if (ps.armsLeft === 0) {
-      btns.push({ name: 'attack', label: 'Headbutt', hold: false });
+      btns.push({ name: 'attack', label: t('btn.headbutt'), hold: false });
     } else {
-      btns.push({ name: 'attack', label: ps.heldKind === 'chair' ? 'Swing' : 'Strike', hold: false });
+      btns.push({ name: 'attack', label: ps.heldKind === 'chair' ? t('btn.swing') : t('btn.attack'), hold: false });
     }
     if (ps.armsLeft > 0 && ps.heldKind) {
-      btns.push({ name: 'throw', label: 'Throw', hold: false });
+      btns.push({ name: 'throw', label: t('btn.throw'), hold: false });
     }
     if (ps.armsLeft > 0 && ps.nearPickup) {
-      btns.push({ name: 'pickup', label: 'Grab', hold: false });
+      btns.push({ name: 'pickup', label: t('btn.pickup'), hold: false });
     }
-    btns.push({ name: 'dodge', label: 'Dodge', hold: false });
+    btns.push({ name: 'dodge', label: t('btn.dodge'), hold: false });
 
     const key = btns.map((b) => b.name + ':' + b.label).join('|');
     if (key !== lastTouchKey) {
@@ -489,7 +490,7 @@ export function createHud(ctx) {
     const m = Math.floor(rem / 60);
     const s = Math.floor(rem % 60);
     elClock.textContent = `${m}:${s < 10 ? '0' : ''}${s}`;
-    elPhase.textContent = ctx.state.ringLabel || 'Open Recess';
+    elPhase.textContent = ctx.state.ringLabel || t('phase.0');
     const pct = Math.max(0, Math.min(100, (ctx.state.ringRadius / ctx.config.match.startRadius) * 100));
     elRingBar.style.width = `${pct.toFixed(1)}%`;
 
@@ -511,36 +512,36 @@ export function createHud(ctx) {
       const iconRock = '<svg width="14" height="14" viewBox="0 0 16 16" style="flex-shrink:0"><polygon points="3,11 2,6 6,3 11,3.5 14,7.5 12,12.5 6,13" fill="#a8a196" stroke="#2c241d" stroke-width="1.2"/></svg>';
       const iconHand = '<svg width="14" height="14" viewBox="0 0 16 16" style="flex-shrink:0"><circle cx="8" cy="8.5" r="4.5" fill="#d9795d" stroke="#2c241d" stroke-width="1.2"/><circle cx="5.2" cy="4.2" r="1.4" fill="#d9795d" stroke="#2c241d" stroke-width="1"/><circle cx="8.4" cy="3.6" r="1.4" fill="#d9795d" stroke="#2c241d" stroke-width="1"/><circle cx="11.3" cy="4.8" r="1.3" fill="#d9795d" stroke="#2c241d" stroke-width="1"/></svg>';
       if (ps.armsLeft === 0) {
-        elItem.innerHTML = `${iconHeadbutt}<span>HEADBUTT!</span>`;
+        elItem.innerHTML = `${iconHeadbutt}<span>${t('hud.headbutt')}</span>`;
         elItem.classList.add('headbutt-mode');
       } else {
         elItem.classList.remove('headbutt-mode');
         if (ps.heldKind === 'chair') {
-          elItem.innerHTML = `${iconChair}<span>Chair (${ps.heldUses})</span>`;
+          elItem.innerHTML = `${iconChair}<span>${t('hud.chair', { n: ps.heldUses })}</span>`;
         } else if (ps.heldKind === 'rock') {
-          elItem.innerHTML = `${iconRock}<span>Yard Rock</span>`;
+          elItem.innerHTML = `${iconRock}<span>${t('hud.rock')}</span>`;
         } else {
-          elItem.innerHTML = `${iconHand}<span>${ps.armsLeft === 1 ? '1 Arm Ready' : 'Bare Hands'}</span>`;
+          elItem.innerHTML = `${iconHand}<span>${ps.armsLeft === 1 ? t('hud.oneArm') : t('hud.bare')}</span>`;
         }
       }
 
       if (!ps.alive) {
-        elStatus.textContent = 'Immobilized!';
+        elStatus.textContent = t('hud.st.immobilized');
         elStatus.className = 'danger';
       } else if (ps.legsLeft === 1 && ps.armsLeft === 0) {
-        elStatus.textContent = '1 Leg • Armless!';
+        elStatus.textContent = t('hud.st.oneLegArmless');
         elStatus.className = 'danger';
       } else if (ps.legsLeft === 1) {
-        elStatus.textContent = '1 Leg Hop (55%)';
+        elStatus.textContent = t('hud.st.oneLeg');
         elStatus.className = 'warn';
       } else if (ps.armsLeft === 0) {
-        elStatus.textContent = 'No Arms • Headbutt';
+        elStatus.textContent = t('hud.st.noArms');
         elStatus.className = 'warn';
       } else if (ps.armsLeft === 1) {
-        elStatus.textContent = '1 Arm Missing';
+        elStatus.textContent = t('hud.st.oneArm');
         elStatus.className = 'warn';
       } else {
-        elStatus.textContent = 'All Limbs Intact';
+        elStatus.textContent = t('hud.st.ok');
         elStatus.className = '';
       }
 

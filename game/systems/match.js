@@ -1,6 +1,7 @@
 // Match clock (240s), shrinking chalk ring, recess bell phases, win/lose detection, and session medals.
 import * as Engine from 'crayon/engine';
 import { floorTopAt } from '../lib/platform/world.js';
+import { t } from '../i18n.js';
 
 export function createMatch(ctx) {
   const { scene, config } = ctx;
@@ -62,7 +63,8 @@ export function createMatch(ctx) {
     ];
   }
 
-  function startRun() {
+  function startRun(opts = {}) {
+    const isMp = !!opts.mp;
     elapsed = 0;
     currentPhaseIdx = 0;
     endDelay = 0;
@@ -76,7 +78,8 @@ export function createMatch(ctx) {
     ctx.state.stickersFound = 0;
     ctx.state.timeRemaining = config.match.duration;
     ctx.state.ringRadius = config.match.startRadius;
-    ctx.state.ringLabel = config.match.phases[0].label;
+    ctx.state.ringPhaseIdx = 0;
+    ctx.state.ringLabel = t('phase.0');
 
     if (ctx.effects) ctx.effects.reset();
     if (ctx.world) ctx.world.resetPickups();
@@ -88,27 +91,64 @@ export function createMatch(ctx) {
 
     if (ctx.screens) {
       ctx.screens.hideAll();
-      ctx.screens.showStageCard(2.5);
+      if (!isMp) ctx.screens.showStageCard(2.5);
     }
     if (ctx.hud) {
-      ctx.hud.setVisible(true);
+      ctx.hud.setVisible(!opts.hideHud);
       ctx.hud.resetHints();
-      if (config.touch) {
-        ctx.hud.pushHint('move', 'Use the stick to run toward the bell podium');
-        ctx.hud.pushHint('pickup', 'Tap Grab near a rock or classroom chair');
-        ctx.hud.pushHint('attack', 'Tap Strike to bash clay kids or Throw to lob rocks');
-      } else {
-        ctx.hud.pushHint('move', 'WASD to run toward the recess bell podium');
-        ctx.hud.pushHint('pickup', 'Press E near a yard rock or chair to grab it');
-        ctx.hud.pushHint('attack', 'Left-Click: strike • Right-Click: throw • Shift+WASD: 3-spin dodge roll (invincible)');
+      if (!opts.noHints) {
+        if (config.touch) {
+          ctx.hud.pushHint('move', t('hint.touchMove'));
+          ctx.hud.pushHint('pickup', t('hint.touchPickup'));
+          ctx.hud.pushHint('attack', t('hint.touchAttack'));
+        } else {
+          ctx.hud.pushHint('move', t('hint.move'));
+          ctx.hud.pushHint('pickup', t('hint.pickup'));
+          ctx.hud.pushHint('attack', t('hint.attack'));
+        }
       }
     }
     if (ctx.audio) ctx.audio.play('bell', { vol: 0.55 });
     if (ctx.effects) ctx.effects.ringBellPulse();
   }
 
+  // 联机访客/旁观：用主持端快照驱动圈半径、倒计时与阶段
+  function applyNetState(d) {
+    ctx.state.timeRemaining = Math.max(0, d.tm || 0);
+    if (typeof d.rg === 'number' && Number.isFinite(d.rg)) ctx.state.ringRadius = d.rg;
+    if (typeof d.pi === 'number' && d.pi !== ctx.state.ringPhaseIdx) {
+      ctx.state.ringPhaseIdx = d.pi;
+      ctx.state.ringLabel = t('phase.' + d.pi);
+      if (ctx.hud) ctx.hud.showToast(t('toast.phase', { label: ctx.state.ringLabel }), 2.8, true);
+    } else if (!ctx.state.ringLabel) {
+      ctx.state.ringLabel = t('phase.' + (ctx.state.ringPhaseIdx || 0));
+    }
+    updateRingVisual(ctx.state.ringRadius);
+  }
+
+  // 回到标题页（单机/联机结算后都可以用）
+  function toTitle() {
+    elapsed = 0;
+    currentPhaseIdx = 0;
+    endDelay = 0;
+    pendingOutcome = null;
+    ctx.state.phase = 'title';
+    ctx.state.ringPhaseIdx = 0;
+    ctx.state.ringRadius = config.match.startRadius;
+    ctx.state.ringLabel = t('phase.0');
+    ctx.state.timeRemaining = config.match.duration;
+    if (ctx.effects) ctx.effects.reset();
+    if (ctx.world) ctx.world.resetPickups();
+    if (ctx.hazards) ctx.hazards.reset();
+    if (ctx.fighters) ctx.fighters.reset();
+    updateRingVisual(ctx.state.ringRadius);
+    if (ctx.hud) ctx.hud.setVisible(false);
+    if (ctx.screens) ctx.screens.showTitle();
+  }
+
   function pause() {
     if (ctx.state.phase !== 'playing') return;
+    if (ctx.net && ctx.net.isMP && ctx.net.isMP()) return; // 联机对战不能暂停
     ctx.state.phase = 'paused';
     if (ctx.screens) ctx.screens.showPause();
   }
@@ -134,13 +174,13 @@ export function createMatch(ctx) {
 
     const ps = ctx.fighters ? ctx.fighters.getPlayerState() : null;
     const medals = [];
-    if (won) medals.push('Last Kid Standing');
-    if (won && ps && ps.armsLeft === 0) medals.push('Armless Wonder');
-    if (won && ps && ps.legsLeft === 1) medals.push('One-Legged Hopper');
-    if ((ctx.state.hazardHits || 0) >= 2) medals.push('Playground Menace');
-    if ((ctx.state.kos || 0) >= 5) medals.push('Clay Crusher');
-    if ((ctx.state.stickersFound || 0) >= (ctx.state.stickersTotal || 4)) medals.push('Chalk Hunter');
-    if ((ctx.state.winStreak || 0) >= 2) medals.push(`${ctx.state.winStreak}x Win Streak`);
+    if (won) medals.push(t('medal.last'));
+    if (won && ps && ps.armsLeft === 0) medals.push(t('medal.armless'));
+    if (won && ps && ps.legsLeft === 1) medals.push(t('medal.oneLeg'));
+    if ((ctx.state.hazardHits || 0) >= 2) medals.push(t('medal.hazard'));
+    if ((ctx.state.kos || 0) >= 5) medals.push(t('medal.ko'));
+    if ((ctx.state.stickersFound || 0) >= (ctx.state.stickersTotal || 4)) medals.push(t('medal.hunter'));
+    if ((ctx.state.winStreak || 0) >= 2) medals.push(t('medal.streak', { n: ctx.state.winStreak }));
 
     if (won) {
       if (ctx.audio) ctx.audio.play('win', { vol: 0.9 });
@@ -169,6 +209,8 @@ export function createMatch(ctx) {
 
   function update(dt) {
     if (ctx.state.phase !== 'playing') return;
+    // 联机访客 / 旁观 / 上帝视角：由主持端快照驱动，不跑本地比赛逻辑
+    if (ctx.net && typeof ctx.net.isClientView === 'function' && ctx.net.isClientView()) return;
 
     elapsed += dt;
     ctx.state.timeRemaining = Math.max(0, config.match.duration - elapsed);
@@ -184,12 +226,13 @@ export function createMatch(ctx) {
     }
     if (nextIdx > currentPhaseIdx) {
       currentPhaseIdx = nextIdx;
-      ctx.state.ringLabel = phases[currentPhaseIdx].label;
+      ctx.state.ringPhaseIdx = currentPhaseIdx;
+      ctx.state.ringLabel = t('phase.' + currentPhaseIdx);
       if (ctx.audio) ctx.audio.play('bell', { vol: 0.8 });
       if (ctx.effects) ctx.effects.ringBellPulse();
       if (ctx.world && ctx.world.ringBell) ctx.world.ringBell();
       if (ctx.hud) {
-        ctx.hud.showToast(`${phases[currentPhaseIdx].label}! Chalk ring shrinking!`, 2.8, true);
+        ctx.hud.showToast(t('toast.phase', { label: ctx.state.ringLabel }), 2.8, true);
       }
     }
 
@@ -219,7 +262,7 @@ export function createMatch(ctx) {
         ctx.state.stickersFound = (ctx.state.stickersFound || 0) + 1;
         if (ctx.audio) ctx.audio.play('sticker', { vol: 0.85 });
         if (ctx.hud) {
-          ctx.hud.showToast(`Chalk Doodle Sticker Found! (${ctx.state.stickersFound}/${ctx.state.stickersTotal})`);
+          ctx.hud.showToast(t('toast.stickers', { a: ctx.state.stickersFound, b: ctx.state.stickersTotal }));
         }
       }
     }
@@ -228,19 +271,34 @@ export function createMatch(ctx) {
     if (pendingOutcome) {
       endDelay -= dt;
       if (endDelay <= 0) {
-        finishRun(pendingOutcome.won, pendingOutcome.reason);
+        if (pendingOutcome.mp) {
+          ctx.state.phase = 'ended';
+          if (ctx.net && typeof ctx.net.hostFinishMatch === 'function') ctx.net.hostFinishMatch();
+        } else {
+          finishRun(pendingOutcome.won, pendingOutcome.reason);
+        }
+      }
+      return;
+    }
+
+    const isMp = ctx.net && typeof ctx.net.isMP === 'function' && ctx.net.isMP();
+    const alive = ctx.fighters ? ctx.fighters.getAliveCount() : 20;
+    if (isMp) {
+      // 联机（主持端）：场上只剩 1 人或时间到 → 结算并上报排名
+      if (alive <= 1 || elapsed >= config.match.duration) {
+        pendingOutcome = { mp: true };
+        endDelay = 1.0;
       }
       return;
     }
 
     const ps = ctx.fighters ? ctx.fighters.getPlayerState() : null;
-    const alive = ctx.fighters ? ctx.fighters.getAliveCount() : 20;
     if (ps && !ps.alive) {
       pendingOutcome = {
         won: false,
         reason: ps.torsoBroken
-          ? 'Your clay torso cracked clean in half!'
-          : 'Both clay legs snapped off—you cannot hop anymore!',
+          ? t('res.reasonTorso')
+          : t('res.reasonLegs'),
       };
       endDelay = 1.15;
     } else if (ps && ps.alive && alive <= 1) {
@@ -255,5 +313,7 @@ export function createMatch(ctx) {
     resume,
     finishRun,
     update,
+    applyNetState,
+    toTitle,
   };
 }

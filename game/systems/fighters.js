@@ -5,6 +5,7 @@ import { addMover, removeMover, collide } from '../lib/platform/collide.js';
 import { makeClayKidPlayer } from '../assets/clay-kid-player.js';
 import { makeClayKidRival } from '../assets/clay-kid-rival.js';
 import { createDebrisManager, createPoseRig, updatePose, ROLL_TUNING } from './poses.js';
+import { t } from '../i18n.js';
 
 const RIVAL_CLAY_HEX = {
   apricot: 0xe7b5a0,
@@ -23,6 +24,10 @@ export function createFighters(ctx) {
   let hitstopTimer = 0;
   let camShake = 0;
   const koLog = []; // 调试用：最近的击倒记录（原因）
+  const elimOrder = []; // 联机排名用：被击倒的先后顺序（fighter 索引）
+  const VOICE_TIERS = ['light', 'yelp', 'scream', 'cry'];
+  const ACT_CODES = { none: 0, attack: 1, headbutt: 2, throw: 3, hit: 4, dodge: 5 };
+  const ACT_NAMES = ['none', 'attack', 'headbutt', 'throw', 'hit', 'dodge'];
   let camYaw = 0; // 0 => camera behind south looking north (-Z toward bell podium!)
   let camPitch = 0.28;
   let camLagDist = 0;
@@ -115,6 +120,7 @@ export function createFighters(ctx) {
       outsideRing: false,
       ringTick: 0,
       lastAttacker: null,
+      kos: 0,
       ai: null,
     };
     fighters.push(playerFighter);
@@ -167,6 +173,7 @@ export function createFighters(ctx) {
         outsideRing: false,
         ringTick: 0,
         lastAttacker: null,
+        kos: 0,
         spawnX: sx,
         spawnZ: sz,
         ai: {
@@ -191,9 +198,15 @@ export function createFighters(ctx) {
     camYaw = 0;
     camPitch = 0.28;
     camLagDist = 0;
+    elimOrder.length = 0;
+    playerFighter = fighters[0];
 
     for (let i = 0; i < fighters.length; i++) {
       const f = fighters[i];
+      f.netRemote = null;
+      f.netTarget = null;
+      f.netSpeed = 0;
+      f.kos = 0;
       removeMover(f.root);
       addMover(f.root, config.fighters.radius, f.id);
       f.rig.reset();
@@ -455,12 +468,16 @@ export function createFighters(ctx) {
     const voiceTier = amount >= 20 ? 'cry' : amount >= 14 ? 'scream' : amount >= 10 ? 'yelp' : 'light';
     victim.rig.hitSquash = Math.min(1.15, 0.42 + amount / 24);
     if (source !== 'ring') {
+      const power = voiceTier === 'light' ? 1.0 : voiceTier === 'yelp' ? 1.55 : voiceTier === 'scream' ? 2.1 : 2.7;
       if (ctx.effects) {
-        const power = voiceTier === 'light' ? 1.0 : voiceTier === 'yelp' ? 1.55 : voiceTier === 'scream' ? 2.1 : 2.7;
         ctx.effects.hitSpark(hitPos, power, amount >= 14);
       }
       if (ctx.audio) {
         ctx.audio.playVoice(voiceTier, { pos: victim.root.position, fighterId: victim.id, vol: 1.0 });
+      }
+      // 联机主持端：把受击事件广播给其他玩家（他们本地回放星爆特效 + 分级叫声）
+      if (ctx.net && typeof ctx.net.pushHostEvent === 'function') {
+        ctx.net.pushHostEvent(['h', fighters.indexOf(victim), +hitPos.x.toFixed(2), +hitPos.y.toFixed(2), +hitPos.z.toFixed(2), power, amount >= 14 ? 1 : 0, VOICE_TIERS.indexOf(voiceTier)]);
       }
     }
 
@@ -497,11 +514,11 @@ export function createFighters(ctx) {
         if ((partName === 'armL' || partName === 'armR') && victim.rig.armsLeft === 0) {
           dropHeldItem(victim, null);
           if (victim.isPlayer && ctx.hud) {
-            ctx.hud.showToast('Both arms popped off! HEADBUTT MODE!', 2.6);
+            ctx.hud.showToast(t('toast.armsPopped'), 2.6);
           }
         } else if ((partName === 'legL' || partName === 'legR') && victim.rig.legsLeft === 1) {
           if (victim.isPlayer && ctx.hud) {
-            ctx.hud.showToast('Down to 1 leg! Keep hopping!', 2.4);
+            ctx.hud.showToast(t('toast.oneLeg'), 2.4);
           }
         }
       }
@@ -526,6 +543,15 @@ export function createFighters(ctx) {
   function knockOutFighter(victim) {
     if (!victim.alive) return;
     victim.alive = false;
+    const victimIdx = fighters.indexOf(victim);
+    if (victimIdx >= 0 && !elimOrder.includes(victimIdx)) elimOrder.push(victimIdx);
+    if (victim.lastAttacker && victim.lastAttacker !== victim) {
+      victim.lastAttacker.kos = (victim.lastAttacker.kos || 0) + 1;
+    }
+    if (ctx.net && typeof ctx.net.pushHostEvent === 'function') {
+      const vp = victim.root.position;
+      ctx.net.pushHostEvent(['k', victimIdx, +vp.x.toFixed(2), +vp.y.toFixed(2), +vp.z.toFixed(2)]);
+    }
     koLog.push({ id: victim.id, src: victim.lastHitSource || '?', tag: victim.isPlayer ? 'P' : 'R', t: +((performance.now() / 1000) % 1000).toFixed(1) });
     if (koLog.length > 20) koLog.shift();
     victim.onSlide = false;
@@ -541,7 +567,7 @@ export function createFighters(ctx) {
       camShake = Math.max(camShake, 0.36);
       if (ctx.hud) {
         const left = getAliveCount();
-        ctx.hud.showToast(`Clay Kid Knocked Out! (${left} left)`, 2.0);
+        ctx.hud.showToast(t('toast.ko', { n: left }), 2.0);
       }
     }
   }
@@ -1172,6 +1198,11 @@ export function createFighters(ctx) {
   }
 
   function updateCamera(dt) {
+    const net = ctx.net;
+    if (net && typeof net.isGodView === 'function' && net.isGodView()) {
+      net.updateGodCamera(dt);
+      return;
+    }
     const f = playerFighter;
     if (!f) return;
 
@@ -1288,8 +1319,192 @@ export function createFighters(ctx) {
     };
   }
 
+  // ---- 联机：主持端接收远程玩家输入 / 客户端回放快照 ----
+  function applyRemoteControl(f, dt) {
+    const inp = f.netRemote;
+    if (!inp) return;
+    if (!f.alive || f.onSlide) {
+      if (inp.acts && inp.acts.length) inp.acts.length = 0;
+      return;
+    }
+    if (inp.acts && inp.acts.length) {
+      for (const a of inp.acts) {
+        if (!a) continue;
+        if (a.k === 'pickup') {
+          tryPickup(f);
+        } else if (a.k === 'dodge') {
+          const dx = Number(a.dx) || 0;
+          const dz = Number(a.dz) || 0;
+          if (Math.hypot(dx, dz) > 0.01) triggerDodge(f, dx, dz);
+          else triggerDodge(f, null, null);
+        } else if (a.k === 'throw') {
+          if (f.rig.armsLeft > 0 && f.heldPickup) {
+            const ax = Number(inp.ax) || 0;
+            const az = Number(inp.az) || 1;
+            f.facing = Math.atan2(ax, az);
+            triggerThrow(f, new Engine.Vector3(ax, 0, az));
+          }
+        } else if (a.k === 'attack') {
+          if (Math.hypot(inp.mx || 0, inp.mz || 0) <= 0.05) {
+            const ax = Number(inp.ax) || 0;
+            const az = Number(inp.az) || 1;
+            f.facing = Math.atan2(ax, az);
+          }
+          triggerAttack(f);
+        }
+      }
+      inp.acts.length = 0;
+    }
+    const canSteer = f.action !== 'dodge' && f.action !== 'headbutt';
+    if (canSteer) {
+      let mx = Number(inp.mx) || 0;
+      let mz = Number(inp.mz) || 0;
+      const ml = Math.hypot(mx, mz);
+      if (ml > 1) { mx /= ml; mz /= ml; }
+      const topSpd = config.fighters.sprintSpeed * (f.rig.legsLeft === 1 ? config.fighters.oneLegMultiplier : 1.0);
+      const accel = f.airborne ? 4.5 : 14.0;
+      f.vx += (mx * topSpd - f.vx) * Math.min(1, accel * dt);
+      f.vz += (mz * topSpd - f.vz) * Math.min(1, accel * dt);
+      if (ml > 0.05) {
+        const wantYaw = Math.atan2(mx, mz);
+        let diff = wantYaw - f.facing;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        f.facing += diff * Math.min(1, dt * 14);
+      }
+    }
+  }
+
+  // 客户端（访客 / 旁观 / 管理员上帝视角）：位置朝向平滑插值 + 姿态回放，不跑物理模拟
+  function applyNetPoses(dt) {
+    const k = 1 - Math.exp(-16 * dt);
+    for (let i = 0; i < fighters.length; i++) {
+      const f = fighters[i];
+      const tg = f.netTarget;
+      if (tg) {
+        const p = f.root.position;
+        p.x += (tg.x - p.x) * k;
+        p.y += (tg.y - p.y) * k;
+        p.z += (tg.z - p.z) * k;
+        let d = tg.face - f.facing;
+        while (d > Math.PI) d -= Math.PI * 2;
+        while (d < -Math.PI) d += Math.PI * 2;
+        f.facing += d * Math.min(1, dt * 18);
+        f.root.rotation.y = f.facing;
+      }
+      if (f.action !== 'none' && f.actionDuration > 0) {
+        f.actionTime = Math.min(f.actionDuration, f.actionTime + dt);
+      }
+      updatePose(f, dt, f.netSpeed || 0);
+    }
+    // 快照里的道具（被拿走 / 飞行中）平滑跟随
+    const pks = ctx.world ? ctx.world.getManifest().pickups : null;
+    if (pks) {
+      const kp = 1 - Math.exp(-24 * dt);
+      for (let i = 0; i < pks.length; i++) {
+        const p = pks[i];
+        const tg = p.netTarget;
+        if (!tg) continue;
+        if (tg.hide) { p.root.visible = false; continue; }
+        if (p.root.parent !== scene) scene.add(p.root);
+        p.root.visible = true;
+        const rp = p.root.position;
+        if (tg.snap) {
+          rp.set(tg.x, tg.y, tg.z);
+        } else {
+          rp.x += (tg.x - rp.x) * kp;
+          rp.y += (tg.y - rp.y) * kp;
+          rp.z += (tg.z - rp.z) * kp;
+        }
+        p.root.rotation.set(0, tg.ry || 0, 0);
+      }
+    }
+    updateCamera(dt);
+  }
+
+  function setLocalSlot(slot) {
+    const idx = (slot >= 0 && slot < fighters.length) ? slot : 0;
+    playerFighter = fighters[idx];
+    return playerFighter;
+  }
+
+  // 联机访客：鼠标/拖动转视角（与单机 updatePlayerControl 相同的相机参数）
+  function netLook(dx, dy) {
+    if (!dx && !dy) return;
+    camYaw -= dx * 0.0032;
+    camPitch = Math.max(0.1, Math.min(0.72, camPitch + dy * 0.0024));
+  }
+
+  // 相机水平基向量：f = 镜头前方（W 方向），r = 屏幕右方（D 方向）
+  function getCamBasis() {
+    return {
+      fx: -Math.sin(camYaw), fz: -Math.cos(camYaw),
+      rx: Math.cos(camYaw), rz: -Math.sin(camYaw),
+    };
+  }
+
+  // 主持端构造联机快照（紧凑数组，控制体积）
+  function buildNetSnapshot(events) {
+    const out = [];
+    for (let i = 0; i < fighters.length; i++) {
+      const f = fighters[i];
+      const p = f.root.position;
+      const L = f.rig.limbs;
+      const bits = (L.armL.attached ? 1 : 0) | (L.armR.attached ? 2 : 0) | (L.legL.attached ? 4 : 0) | (L.legR.attached ? 8 : 0) | (L.torso.attached ? 16 : 0);
+      const hp0 = Math.round(Math.max(0, Math.min(1, L.armL.hp / L.armL.maxHp)) * 100);
+      const hp1 = Math.round(Math.max(0, Math.min(1, L.armR.hp / L.armR.maxHp)) * 100);
+      const hp2 = Math.round(Math.max(0, Math.min(1, L.legL.hp / L.legL.maxHp)) * 100);
+      const hp3 = Math.round(Math.max(0, Math.min(1, L.legR.hp / L.legR.maxHp)) * 100);
+      const hp4 = Math.round(Math.max(0, Math.min(1, L.torso.hp / L.torso.maxHp)) * 100);
+      let flags = 0;
+      if (f.alive) flags |= 1;
+      if (f.airborne) flags |= 2;
+      if (f.onSlide) flags |= 4;
+      if (f.outsideRing) flags |= 8;
+      if (f.invuln > 0) flags |= 16;
+      out.push([
+        +p.x.toFixed(2), +p.y.toFixed(2), +p.z.toFixed(2), +f.facing.toFixed(3),
+        ACT_CODES[f.action] || 0, +f.actionTime.toFixed(3), +f.actionDuration.toFixed(3),
+        bits, [hp0, hp1, hp2, hp3, hp4],
+        f.heldPickup ? (f.heldPickup.kind === 'chair' ? 2 : 1) : 0,
+        f.heldPickup ? (f.heldPickup.uses | 0) : 0,
+        flags,
+        +Math.min(12, f.speed || 0).toFixed(2),
+      ]);
+    }
+    const pk = [];
+    const pks = ctx.world ? ctx.world.getManifest().pickups : [];
+    for (let i = 0; i < pks.length; i++) {
+      const p = pks[i];
+      const st = p.state === 'held' ? 1 : p.state === 'thrown' ? 2 : 0;
+      const holder = p.holder ? fighters.indexOf(p.holder) : -1;
+      pk.push([st, +p.root.position.x.toFixed(2), +p.root.position.y.toFixed(2), +p.root.position.z.toFixed(2), +p.root.rotation.y.toFixed(2), holder]);
+    }
+    const panes = (ctx.world && ctx.world.classrooms && ctx.world.classrooms.panes) || [];
+    let gm = 0;
+    for (let i = 0; i < panes.length && i < 30; i++) if (panes[i].broken) gm |= (1 << i);
+    return {
+      tm: +Math.max(0, ctx.state.timeRemaining || 0).toFixed(1),
+      rg: +(ctx.state.ringRadius || 0).toFixed(2),
+      pi: ctx.state.ringPhaseIdx || 0,
+      al: getAliveCount(),
+      gl: ctx.world && typeof ctx.world.glassBrokenCount === 'function' ? ctx.world.glassBrokenCount() : 0,
+      bh: ctx.world && typeof ctx.world.bellHitCount === 'function' ? ctx.world.bellHitCount() : 0,
+      fs: out,
+      pk,
+      gm,
+      ev: events || [],
+    };
+  }
+
   function update(dt) {
     debrisMgr.update(dt);
+
+    const net = ctx.net;
+    if (net && typeof net.isClientView === 'function' && net.isClientView()) {
+      applyNetPoses(dt);
+      return;
+    }
 
     if (ctx.state.phase === 'title') {
       // Gentle breathing idle on all clay kids during title screen
@@ -1314,7 +1529,10 @@ export function createFighters(ctx) {
 
     updatePlayerControl(dt);
     for (const f of fighters) {
-      if (!f.isPlayer) updateAI(f, dt);
+      if (!f.isPlayer) {
+        if (f.netRemote) applyRemoteControl(f, dt);
+        else updateAI(f, dt);
+      }
       stepFighter(f, dt);
     }
     updatePickups(dt);
@@ -1378,5 +1596,19 @@ export function createFighters(ctx) {
     getDebug,
     getAll: () => fighters,
     getPlayer: () => playerFighter,
+    // —— 联机接口 ——
+    setLocalSlot,
+    netLook,
+    getCamBasis,
+    buildNetSnapshot,
+    ACT_NAMES,
+    getElimOrder: () => elimOrder.slice(),
+    setRemoteInput(slot, inp) {
+      const f = fighters[slot];
+      if (f && slot > 0) f.netRemote = inp;
+    },
+    clearRemoteInputs() {
+      for (const f of fighters) f.netRemote = null;
+    },
   };
 }

@@ -4,6 +4,7 @@ import * as Engine from 'crayon/engine';
 import { mergeGeometries } from 'crayon/engine/addons/utils/BufferGeometryUtils.js';
 import { placeGround } from '../lib/platform/level.js';
 import { addWallSegment } from '../lib/platform/collide.js';
+import { t } from '../i18n.js';
 
 export const ROOM_COUNT = 5;
 export const ROOM_CENTERS = [-14.4, -7.2, 0, 7.2, 14.4];
@@ -635,7 +636,7 @@ export function createClassrooms(ctx) {
       const dx = ctx.player.position.x - pos.x;
       const dz = ctx.player.position.z - pos.z;
       if (Math.hypot(dx, dz) < 18) {
-        ctx.hud.showToast(`哗啦！${pane.roomName}的玻璃窗碎了！`, 1.6);
+        ctx.hud.showToast(t('toast.glass', { room: pane.roomName }), 1.6);
       }
     }
     return true;

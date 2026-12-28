@@ -1,0 +1,13 @@
+{
+  "name": "bushangke-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Clayground Brawl (今天不上课) online multiplayer server: accounts, rooms, match relay, admin API",
+  "main": "app.js",
+  "scripts": {
+    "start": "node app.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

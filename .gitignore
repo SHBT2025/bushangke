@@ -3,3 +3,7 @@
 # 系统/编辑器杂项
 .DS_Store
 Thumbs.db
+
+# 联机服务器：依赖与运行时数据不入库（源码 app.js / package.json 入库）
+server/node_modules/
+server/data/

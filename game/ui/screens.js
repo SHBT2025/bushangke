@@ -1,5 +1,6 @@
 // Title, Stage Intro, Pause, and Gold-Star Report Card overlays for Clayground Brawl.
 // Every screen starts hidden (display: none) and never leaves an invisible click-blocker.
+import { t } from '../i18n.js';
 
 function ensureScreenStyles() {
   if (document.getElementById('cg-screen-styles')) return;
@@ -246,6 +247,30 @@ function ensureScreenStyles() {
       color: #ede6d4;
     }
 
+    .cg-btn-online {
+      background: linear-gradient(180deg, #8fd0a6, #4f9e79);
+      color: #10261b;
+      min-width: 130px;
+    }
+    .cg-corner-btn {
+      position: absolute;
+      top: max(12px, env(safe-area-inset-top, 12px));
+      right: 14px;
+      z-index: 5;
+      min-height: 40px;
+      padding: 8px 16px;
+      border-radius: 12px;
+      border: 3px solid #3c2618;
+      background: #efe3cb;
+      color: #35271a;
+      font-family: var(--cg-display, 'Fredoka', system-ui, sans-serif);
+      font-size: 15px;
+      font-weight: 700;
+      cursor: pointer;
+      box-shadow: 0 3px 0 #3c2618;
+    }
+    .cg-corner-btn:hover { filter: brightness(1.06); }
+
     /* Short viewport adjustments (down to 360px tall) */
     .cg-short .cg-title-banner { margin-top: 0; }
     .cg-short .cg-title-main { font-size: clamp(26px, 6vw, 40px); }
@@ -270,17 +295,17 @@ export function createScreens(ctx) {
   function controlsHtml() {
     if (isTouch) {
       return `
-        <div class="cg-key-item"><span class="cg-keycap">Stick</span><span>Move / Hop</span></div>
-        <div class="cg-key-item"><span class="cg-keycap">Drag</span><span>Turn Camera</span></div>
-        <div class="cg-key-item"><span class="cg-keycap">Strike</span><span>Hit / Headbutt</span></div>
-        <div class="cg-key-item"><span class="cg-keycap">Grab</span><span>Rock or Chair</span></div>
+        <div class="cg-key-item"><span class="cg-keycap">${t('ctrl.stickKey')}</span><span>${t('ctrl.stick')}</span></div>
+        <div class="cg-key-item"><span class="cg-keycap">${t('ctrl.dragKey')}</span><span>${t('ctrl.drag')}</span></div>
+        <div class="cg-key-item"><span class="cg-keycap">${t('ctrl.strikeKey')}</span><span>${t('ctrl.strike')}</span></div>
+        <div class="cg-key-item"><span class="cg-keycap">${t('ctrl.grabKey')}</span><span>${t('ctrl.grab')}</span></div>
       `;
     }
     return `
-      <div class="cg-key-item"><span class="cg-keycap">WASD</span><span>Move / Hop</span></div>
-      <div class="cg-key-item"><span class="cg-keycap">Shift+WASD</span><span>Ball Roll · 3 Spins · Dodge</span></div>
-      <div class="cg-key-item"><span class="cg-keycap">L / R Click</span><span>Strike / Throw</span></div>
-      <div class="cg-key-item"><span class="cg-keycap">E / Space</span><span>Pick Up / Dodge</span></div>
+      <div class="cg-key-item"><span class="cg-keycap">WASD</span><span>${t('ctrl.wasd')}</span></div>
+      <div class="cg-key-item"><span class="cg-keycap">Shift+WASD</span><span>${t('ctrl.roll')}</span></div>
+      <div class="cg-key-item"><span class="cg-keycap">L / R Click</span><span>${t('ctrl.click')}</span></div>
+      <div class="cg-key-item"><span class="cg-keycap">E / Space</span><span>${t('ctrl.esp')}</span></div>
     `;
   }
 
@@ -289,15 +314,20 @@ export function createScreens(ctx) {
   titleEl.id = 'cg-title-overlay';
   titleEl.className = 'cg-overlay';
   titleEl.innerHTML = `
+    <button id="cg-settings-btn" class="cg-corner-btn" type="button">${t('title.settings')}</button>
     <div class="cg-title-banner">
-      <h1 class="cg-title-main">CLAYGROUND BRAWL</h1>
-      <p class="cg-tagline">20 clay kids • 5 classrooms, a giant slide, smashable windows • survive the shrinking recess bell</p>
+      <h1 class="cg-title-main">${t('title.main')}</h1>
+      <p class="cg-tagline">${t('title.tagline')}</p>
     </div>
     <div class="cg-title-card">
       <div class="cg-controls-grid">${controlsHtml()}</div>
       <div id="cg-title-best" style="font-size:12px;color:#ffde7a;font-weight:700;display:none"></div>
       <div class="cg-btn-row">
-        <button id="cg-play-btn" class="cg-btn cg-btn-primary" type="button">PLAY RECESS</button>
+        <button id="cg-play-btn" class="cg-btn cg-btn-primary" type="button">${t('title.play')}</button>
+        <button id="cg-online-btn" class="cg-btn cg-btn-online" type="button">${t('title.online')}</button>
+      </div>
+      <div class="cg-btn-row">
+        <button id="cg-admin-btn" class="cg-btn cg-btn-secondary" type="button" style="display:none">${t('title.admin')}</button>
       </div>
     </div>
   `;
@@ -307,8 +337,8 @@ export function createScreens(ctx) {
   const stageEl = document.createElement('div');
   stageEl.id = 'cg-stage-card';
   stageEl.innerHTML = `
-    <h2>RECESS FREE-FOR-ALL</h2>
-    <p>20 clay kids enter! Keep at least 1 leg linked to your head. Lose both arms? Charge in and HEADBUTT!</p>
+    <h2>${t('stage.title')}</h2>
+    <p>${t('stage.sub')}</p>
   `;
   document.body.appendChild(stageEl);
 
@@ -318,13 +348,14 @@ export function createScreens(ctx) {
   pauseEl.className = 'cg-overlay';
   pauseEl.innerHTML = `
     <div class="cg-paper-card">
-      <h2 class="cg-card-head">RECESS PAUSED</h2>
-      <p class="cg-card-sub">Catch your breath before the bell rings!</p>
+      <h2 class="cg-card-head">${t('pause.head')}</h2>
+      <p class="cg-card-sub">${t('pause.sub')}</p>
       <div class="cg-controls-grid" style="color:#3e2d1e;margin-bottom:14px">${controlsHtml()}</div>
       <div class="cg-btn-row">
-        <button id="cg-resume-btn" class="cg-btn cg-btn-primary" type="button">Resume</button>
-        <button id="cg-restart-pause-btn" class="cg-btn cg-btn-secondary" type="button">Restart</button>
-        <button id="cg-sound-btn" class="cg-btn cg-btn-secondary" type="button">Sound: ON</button>
+        <button id="cg-resume-btn" class="cg-btn cg-btn-primary" type="button">${t('pause.resume')}</button>
+        <button id="cg-restart-pause-btn" class="cg-btn cg-btn-secondary" type="button">${t('pause.restart')}</button>
+        <button id="cg-home-pause-btn" class="cg-btn cg-btn-secondary" type="button">${t('pause.home')}</button>
+        <button id="cg-sound-btn" class="cg-btn cg-btn-secondary" type="button">${t('sound.on')}</button>
       </div>
     </div>
   `;
@@ -336,20 +367,21 @@ export function createScreens(ctx) {
   resultEl.className = 'cg-overlay';
   resultEl.innerHTML = `
     <div class="cg-paper-card">
-      <h2 class="cg-card-head" id="cg-res-title">KINDERGARTEN REPORT CARD</h2>
-      <p class="cg-card-sub" id="cg-res-sub">Last clay kid hopping!</p>
-      <div class="cg-grade-badge" id="cg-res-grade">★ Star Survivor</div>
+      <h2 class="cg-card-head" id="cg-res-title">${t('res.titleLose')}</h2>
+      <p class="cg-card-sub" id="cg-res-sub">${t('res.subLose')}</p>
+      <div class="cg-grade-badge" id="cg-res-grade">${t('grade.0')}</div>
       <div class="cg-stats-grid">
-        <div class="cg-stat-box"><div class="cg-stat-label">Placement</div><div class="cg-stat-val" id="cg-st-place">#1 / 20</div></div>
-        <div class="cg-stat-box"><div class="cg-stat-label">Knockouts</div><div class="cg-stat-val" id="cg-st-kos">0</div></div>
-        <div class="cg-stat-box"><div class="cg-stat-label">Limbs Lost</div><div class="cg-stat-val" id="cg-st-limbs">0</div></div>
-        <div class="cg-stat-box"><div class="cg-stat-label">Hazard Hits</div><div class="cg-stat-val" id="cg-st-hazards">0</div></div>
-        <div class="cg-stat-box"><div class="cg-stat-label">Chalk Stickers</div><div class="cg-stat-val" id="cg-st-stickers">0 / 4</div></div>
-        <div class="cg-stat-box"><div class="cg-stat-label">Best Placement</div><div class="cg-stat-val" id="cg-st-best">#1</div></div>
+        <div class="cg-stat-box"><div class="cg-stat-label">${t('res.placement')}</div><div class="cg-stat-val" id="cg-st-place">#1 / 20</div></div>
+        <div class="cg-stat-box"><div class="cg-stat-label">${t('res.kos')}</div><div class="cg-stat-val" id="cg-st-kos">0</div></div>
+        <div class="cg-stat-box"><div class="cg-stat-label">${t('res.limbs')}</div><div class="cg-stat-val" id="cg-st-limbs">0</div></div>
+        <div class="cg-stat-box"><div class="cg-stat-label">${t('res.hazards')}</div><div class="cg-stat-val" id="cg-st-hazards">0</div></div>
+        <div class="cg-stat-box"><div class="cg-stat-label">${t('res.stickers')}</div><div class="cg-stat-val" id="cg-st-stickers">0 / 4</div></div>
+        <div class="cg-stat-box"><div class="cg-stat-label">${t('res.best')}</div><div class="cg-stat-val" id="cg-st-best">#1</div></div>
       </div>
       <div class="cg-medals" id="cg-res-medals"></div>
       <div class="cg-btn-row">
-        <button id="cg-again-btn" class="cg-btn cg-btn-primary" type="button">PLAY AGAIN</button>
+        <button id="cg-again-btn" class="cg-btn cg-btn-primary" type="button">${t('res.again')}</button>
+        <button id="cg-home-result-btn" class="cg-btn cg-btn-secondary" type="button">${t('res.home')}</button>
       </div>
     </div>
   `;
@@ -390,12 +422,39 @@ export function createScreens(ctx) {
     if (!ctx.audio) return;
     const next = !ctx.audio.isMuted();
     ctx.audio.setMuted(next);
-    elSoundBtn.textContent = next ? 'Sound: OFF' : 'Sound: ON';
+    elSoundBtn.textContent = next ? t('sound.off') : t('sound.on');
   });
 
   resultEl.querySelector('#cg-again-btn').addEventListener('click', (e) => {
     e.stopPropagation();
     if (ctx.start) ctx.start();
+  });
+  // 设置按钮 & 管理后台按钮 & 回首页按钮：交给联机模块处理 / 直接回标题
+  titleEl.querySelector('#cg-settings-btn').addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (ctx.net && ctx.net.showSettings) ctx.net.showSettings();
+  });
+  const adminBtn = titleEl.querySelector('#cg-admin-btn');
+  if (adminBtn) {
+    adminBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (ctx.net && ctx.net.openAdmin) ctx.net.openAdmin();
+    });
+  }
+  const offlineBtn = titleEl.querySelector('#cg-online-btn');
+  if (offlineBtn) {
+    offlineBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (ctx.net && ctx.net.openOnline) ctx.net.openOnline();
+    });
+  }
+  pauseEl.querySelector('#cg-home-pause-btn').addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (ctx.toTitle) ctx.toTitle();
+  });
+  resultEl.querySelector('#cg-home-result-btn').addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (ctx.toTitle) ctx.toTitle();
   });
 
   function hideAll() {
@@ -410,11 +469,12 @@ export function createScreens(ctx) {
     hideAll();
     if (ctx.state.bestPlacement && ctx.state.bestPlacement <= 20) {
       elTitleBest.style.display = 'block';
-      elTitleBest.textContent = `Session Best: #${ctx.state.bestPlacement} / 20 • Win Streak: ${ctx.state.winStreak || 0}`;
+      elTitleBest.textContent = t('title.best', { n: ctx.state.bestPlacement, s: ctx.state.winStreak || 0 });
     } else {
       elTitleBest.style.display = 'none';
     }
     titleEl.classList.add('open');
+    if (ctx.net && ctx.net.onTitleShown) ctx.net.onTitleShown();
   }
 
   function showStageCard(duration = 2.6) {
@@ -425,26 +485,27 @@ export function createScreens(ctx) {
   function showPause() {
     hideAll();
     if (ctx.audio) {
-      elSoundBtn.textContent = ctx.audio.isMuted() ? 'Sound: OFF' : 'Sound: ON';
+      elSoundBtn.textContent = ctx.audio.isMuted() ? t('sound.off') : t('sound.on');
     }
     pauseEl.classList.add('open');
   }
 
+  // 0 = 冠军级 ... 4 = 垫底（对应 i18n grade.0..4）
   function rankFor(summary) {
-    if (summary.won) return '★ Star Survivor';
-    if (summary.placement <= 3) return 'Playground Champ';
-    if (summary.placement <= 7) return 'Scrapper Kid';
-    if (summary.placement <= 13) return 'Wobbly Hopper';
-    return 'Squished Lump';
+    if (summary.won) return 0;
+    if (summary.placement <= 3) return 1;
+    if (summary.placement <= 7) return 2;
+    if (summary.placement <= 13) return 3;
+    return 4;
   }
 
   function showResult(summary) {
     hideAll();
-    resultEl.querySelector('#cg-res-title').textContent = summary.won ? 'RECESS CHAMPION!' : 'CLAY REPORT CARD';
+    resultEl.querySelector('#cg-res-title').textContent = summary.won ? t('res.titleWin') : t('res.titleLose');
     resultEl.querySelector('#cg-res-sub').textContent = summary.won
-      ? 'You stood tall as the last clay kid moving!'
-      : summary.reason || 'Both legs snapped off—back to the clay table!';
-    resultEl.querySelector('#cg-res-grade').textContent = rankFor(summary);
+      ? t('res.subWin')
+      : summary.reason || t('res.subLose');
+    resultEl.querySelector('#cg-res-grade').textContent = t('grade.' + rankFor(summary));
     resultEl.querySelector('#cg-st-place').textContent = `#${summary.placement} / 20`;
     resultEl.querySelector('#cg-st-kos').textContent = String(summary.kos);
     resultEl.querySelector('#cg-st-limbs').textContent = String(summary.limbsLost);

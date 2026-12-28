@@ -11,6 +11,8 @@ import { createFighters } from './systems/fighters.js';
 import { createMatch } from './systems/match.js';
 import { createHud } from './ui/hud.js';
 import { createScreens } from './ui/screens.js';
+import { createNet } from './net/net.js';
+import { t } from './i18n.js';
 
 // Renderer & canvas setup
 const renderer = new Engine.WebGLRenderer({ antialias: !CONFIG.lite, powerPreference: 'high-performance' });
@@ -56,8 +58,8 @@ function getKeyboardMoveAxes() {
 const input = {
   platformTouch: true,
   buttons: [
-    { name: 'attack', label: 'Strike', hold: false },
-    { name: 'dodge', label: 'Dodge', hold: false },
+    { name: 'attack', label: t('btn.attack'), hold: false },
+    { name: 'dodge', label: t('btn.dodge'), hold: false },
   ],
   moveX: 0,
   moveY: 0,
@@ -115,7 +117,8 @@ const ctx = {
     winStreak: 0,
     timeRemaining: CONFIG.match.duration,
     ringRadius: CONFIG.match.startRadius,
-    ringLabel: CONFIG.match.phases[0].label,
+    ringPhaseIdx: 0,
+    ringLabel: t('phase.0'),
   },
 };
 
@@ -130,17 +133,25 @@ ctx.hud = createHud(ctx);
 ctx.screens = createScreens(ctx);
 ctx.match = createMatch(ctx);
 ctx.hazards.bindFromWorld();
+ctx.net = createNet(ctx);
 // 本地调试句柄（浏览器控制台可用 window.__GAME 查看状态）
 window.__GAME = ctx;
+window.__NET = ctx.net;
 
 function start() {
+  if (ctx.net && ctx.net.beforeSingleStart) ctx.net.beforeSingleStart();
   actionEdges.clear();
   input.hasDodgeDir = false;
   input.dodgeDirX = 0;
   input.dodgeDirY = 0;
   ctx.match.startRun();
+  if (ctx.net && ctx.net.afterSingleStart) ctx.net.afterSingleStart();
 }
 ctx.start = start;
+ctx.toTitle = function toTitle() {
+  if (ctx.net && ctx.net.onLeaveGame) ctx.net.onLeaveGame();
+  ctx.match.toTitle();
+};
 
 // Expose platform bridge cleanly
 exposeBridge({
@@ -162,6 +173,8 @@ let lastMouseY = 0;
 
 window.addEventListener('keydown', (e) => {
   keysDown.add(e.code);
+  // 联机界面（登录/房间/管理后台/设置）打开时，不把按键当成游戏操作
+  if (ctx.net && ctx.net.capturesInput && ctx.net.capturesInput()) return;
 
   if (e.code === 'Enter' || e.code === 'Space') {
     if (ctx.state.phase === 'title' || ctx.state.phase === 'ended') {
@@ -266,7 +279,7 @@ window.addEventListener('resize', () => {
 let hidden = false;
 document.addEventListener('visibilitychange', () => {
   hidden = document.hidden;
-  if (hidden && !window.__NO_VIS_PAUSE && ctx.state.phase === 'playing') {
+  if (hidden && !window.__NO_VIS_PAUSE && ctx.state.phase === 'playing' && !(ctx.net && ctx.net.isMP && ctx.net.isMP())) {
     ctx.match.pause();
   }
 });
@@ -276,7 +289,7 @@ renderer.domElement.addEventListener('webglcontextlost', (e) => {
   e.preventDefault();
   const msg = document.createElement('div');
   msg.style.cssText = 'position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#22302a;color:#f5f0e2;font:700 20px sans-serif;z-index:99;text-align:center;padding:24px';
-  msg.textContent = 'Graphics context was lost. Please reload the page to jump back into the clayground.';
+  msg.textContent = t('err.webgl');
   document.body.appendChild(msg);
 });
 
@@ -324,6 +337,7 @@ function loop(now) {
   ctx.hazards.update(dt);
   ctx.fighters.update(dt);
   ctx.match.update(dt);
+  if (ctx.net) ctx.net.update(dt);
   ctx.effects.update(dt);
   ctx.hud.update(dt);
   ctx.screens.update(dt);
@@ -336,7 +350,9 @@ function loop(now) {
     if (dbgAccum >= 0.12) {
       dbgAccum = 0;
       try {
-        document.body.dataset.dbg = JSON.stringify(ctx.fighters.getDebug());
+        const dbg = ctx.fighters.getDebug();
+        if (ctx.net && ctx.net.debugInfo) dbg.net = ctx.net.debugInfo();
+        document.body.dataset.dbg = JSON.stringify(dbg);
       } catch (_) {}
     }
   }
