@@ -100,6 +100,15 @@
 └─ docs/                   设计文档与美术参考图（原项目自带的）
 ```
 
+## 部署方式（标准做法：GitHub 为源头 → 服务器自动拉取）
+
+- **代码只认 GitHub**：本地改完 → `git commit` → `git push` 到 `SHBT2025/bushangke` 的 `main` 分支，不在服务器上手工改代码。
+- **服务器自动拉取**：香港服务器上 `/opt/apps/bushangke/app` 是仓库的 git 克隆；systemd 定时器 `bushangke-sync.timer` 每 60 秒检查一次 GitHub，有新提交就 `git reset --hard origin/main` 并重启 `app-bushangke.service`（如果 `server/package-lock.json` 有变化会先 `npm ci`）。
+- **立即生效**：部署完可以 `ssh root@189.105.71.95 /opt/apps/bushangke/sync.sh` 手动触发，不等 60 秒。日志看 `journalctl -u bushangke-sync.service -n 20`。
+- **运行数据只在服务器**：账号、房间、战绩存在 `/opt/apps/bushangke/data/db.json`（独立目录，`.gitignore` 也排除了 `server/data/`），**不会上传到 GitHub**，拉取 / 重启都不会动它。
+- **目录**：`/opt/apps/bushangke/app`（代码）、`/opt/apps/bushangke/data`（数据）、`/opt/apps/bushangke/sync.sh`（拉取脚本）、`/opt/apps/bushangke/backup`（旧部署备份）。nginx 站点根目录指向 `/opt/apps/bushangke/app`，`/api/` 和 `/ws` 反代到 `127.0.0.1:8200`。
+- **回滚**：`git -C /opt/apps/bushangke/app reset --hard <旧提交>` 后 `systemctl restart app-bushangke`（注意等下一轮同步前把 GitHub 也回退，否则会被再次拉到 main 最新）。
+
 ## 调试参数
 
 - 地址后加 `?test=1`：不因页面切到后台而暂停，并每 0.12 秒把角色/玻璃/铃铛状态写进 `document.body.dataset.dbg`（供自动化测试用）；正常游玩不需要。
